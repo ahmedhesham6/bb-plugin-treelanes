@@ -78,9 +78,17 @@ export function createSetupAutomation(bb: BbPluginApi, db: Db, hooks: {
   function openDesignGate(env: string) {
     const job = latest(env);
     const state = hooks.context(env);
-    if (!job || job.kind === "recovery" || job.status !== "pending" || state.stage !== "tdd" || state.task?.setup) return;
-    db.prepare("UPDATE worktree_setup_requests SET stage_updated_at = ?, task_revision = ? WHERE id = ?")
-      .run(state.stageUpdatedAt, state.taskRevision, job.id);
+    if (!job || job.kind === "recovery" || job.status === "applied" || state.stage !== "tdd" || state.task?.setup) return;
+    if (job.status === "pending") {
+      db.prepare("UPDATE worktree_setup_requests SET stage_updated_at = ?, task_revision = ? WHERE id = ?")
+        .run(state.stageUpdatedAt, state.taskRevision, job.id);
+      return;
+    }
+    // A request that had a worker belongs to the stage before the return to Design. Plan again with a new one.
+    db.transaction(() => {
+      db.prepare("UPDATE worktree_setup_requests SET status = 'stale', last_error = 'Task returned to Design' WHERE id = ?").run(job.id);
+      insert(env, job.kind, job.reason);
+    })();
   }
   function refreshInitial(env: string) {
     const job = latest(env);
@@ -197,7 +205,7 @@ export function createSetupAutomation(bb: BbPluginApi, db: Db, hooks: {
     const context = fresh(job);
     const prompt = buildSetupPrompt({ environmentId: env, requestId: job.id, taskRevision: context.taskRevision,
       stage: context.stage, activeStepId: context.activeStepId, recoveryReason: job.reason, task: context.task!,
-      stepChoices: stepChoices(context.task!.kind, hooks.choices()) });
+      stepChoices: stepChoices(context.task, hooks.choices()) });
     fresh(job);
     if (hooks.disposed()) return;
     const claim = db.prepare("UPDATE worktree_setup_requests SET status = 'starting', attempts = attempts + 1, updated_at = ?, prepared_json = ? WHERE id = ? AND status = 'pending' AND attempts = ?")
@@ -250,7 +258,7 @@ export function createSetupAutomation(bb: BbPluginApi, db: Db, hooks: {
     // Saving a plan never waits for other threads; dispatch waits for them instead.
     validateSetupProposal(context.task!, plan, context.stage, context.activeStepId, job.kind === "recovery");
     const active = job.kind === "recovery" ? plan.steps.findIndex(step => step.id === context.activeStepId) : 0;
-    requireStepChoices(context.task!.kind, plan.steps.slice(Math.max(0, active)), hooks.choices());
+    requireStepChoices(context.task, plan.steps.slice(Math.max(0, active)), hooks.choices());
     await Promise.all(plan.steps.map(step => resolveStepExecution(bb.sdk, { environmentId: job.environment_id, projectId: thread.projectId }, step.execution)));
     fresh(job);
     if (hooks.disposed()) throw new Error("Plugin reloaded before setup submission.");

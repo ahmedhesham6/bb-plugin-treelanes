@@ -86,6 +86,16 @@ async function setup(assigned = true, settings: Record<string, string | boolean>
   return { snapshot, bb, harness, root, threads, visibility, requests, sends, retries, failedRequests, pullRequests, agent, task, context, receipt, submit, idle, stage };
 }
 
+/** List the kind template skills in the live catalog and give each template step one Execution Choice. */
+function featureSteps(t: Awaited<ReturnType<typeof setup>>, deliveryTarget: "pr" | "local", build: { model: string; reasoningLevel: string }) {
+  const template = kindTemplate({ kind: "feature", deliveryTarget });
+  t.harness.inspection.sdk.stub("providers.list", async () => [{ id: "codex", displayName: "Codex", available: true }] as never);
+  t.harness.inspection.sdk.stub("skills.list", async () => ({ skills: [...new Set(template.flatMap(step => step.skills))].map(id => ({ id, name: id, filePath: `/skills/${id}/SKILL.md`,
+    description: "Shipped", manageable: false, pluginId: "treelanes", provider: null, registrySkillId: null, scope: "plugin" })) }) as never);
+  return template.map(({ skills, ...step }) => ({ ...step, execution: { providerId: "codex", skills, reason: "Fits.",
+    ...(step.id === "build" ? build : { model: "large", reasoningLevel: "high" }) } }));
+}
+
 async function atPrWatch() {
   const t = await setup(false);
   await t.harness.behavior.callAgentTool("treelanes_deliver", { stage: "tdd", task: { ...t.task, deliveryTarget: "pr" } }, t.agent);
@@ -192,6 +202,34 @@ describe("reopen PR Watch", () => {
       { ...t.agent, threadId: t.threads.at(-1)!.id });
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout!)).toMatchObject({ stage: "design", ownerThreadId: t.planner.threadId });
+  });
+
+  it("keeps a Saved Task step choice through reopen and binds the new plan to it", async () => {
+    const t = await setup(false);
+    await t.harness.behavior.callRpc("saveTaskMap", { choices: { "feature/build": { providerId: "codex", model: "large", reasoningLevel: "high" } } });
+    const choice = { providerId: "codex", model: "small", reasoningLevel: "low" };
+    const [settingsPlan, taskPlan] = [{ model: "large", reasoningLevel: "high" }, choice].map(build => ({ setup: { summary: "Feature", steps: featureSteps(t, "pr", build) } }));
+    await t.harness.behavior.callAgentTool("treelanes_deliver", { stage: "tdd", task: { ...t.task, kind: "feature", deliveryTarget: "pr", stepChoices: { build: choice } } }, t.agent);
+    const planner = { ...t.agent, threadId: t.threads[1]!.id };
+    await t.harness.behavior.callAgentTool("treelanes_apply_setup", taskPlan, planner);
+    await t.harness.behavior.runSchedule("reconcile-worktrees");
+    for (const step of taskPlan!.setup.steps.slice(0, -1)) {
+      const worker = t.threads.at(-1)!;
+      const ctx = await t.context();
+      await t.harness.behavior.callAgentTool("treelanes_complete_stage", { ...await t.receipt(), stage: step.stage, taskRevision: ctx.taskRevision, stageUpdatedAt: ctx.stageUpdatedAt,
+        checks: ctx.requiredChecks.map((name: string) => ({ name, status: "passed", evidence: "npm test: 3 tests passed" })) }, { ...t.agent, threadId: worker.id });
+      await t.harness.behavior.emitThreadEvent("thread.idle", { thread: worker, lastAssistantText: "Checks complete" });
+    }
+    expect(t.stage()).toBe("pr");
+    await t.harness.behavior.callAgentTool("treelanes_reopen", { taskRevision: (await t.context()).taskRevision, reason: "User requested changed work" }, planner);
+    const reopened = await t.context();
+    expect(reopened.task.stepChoices).toEqual({ build: choice });
+    expect(reopened.task.setup).toBeUndefined();
+    await t.harness.behavior.callAgentTool("treelanes_start", {}, planner);
+    await expect(t.harness.behavior.callAgentTool("treelanes_apply_setup", settingsPlan, planner))
+      .rejects.toThrow('Template step "build" must use model "small" from the Saved Task.');
+    await t.harness.behavior.callAgentTool("treelanes_apply_setup", taskPlan, planner);
+    expect((await t.context()).activeStep).toMatchObject({ id: "build", execution: choice });
   });
 
   it("does not reopen implementation or manual work", async () => {
@@ -435,6 +473,89 @@ describe("saved stage evidence", () => {
     const next = await t.harness.lifecycle.reload(plugin);
     disposals.push(() => next.harness.lifecycle.dispose());
     expect(await next.harness.behavior.callRpc("getTaskMap", {})).toMatchObject({ choices });
+  });
+
+  it("lets a Saved Task step choice replace the Settings choice in the first plan and in plan recovery", async () => {
+    const t = await setup(false, { useInitiatingThread: true });
+    t.root.providerId = "codex";
+    await t.harness.behavior.callRpc("saveTaskMap", { choices: { "feature/build": { providerId: "codex", model: "large", reasoningLevel: "high" } } });
+    const choice = { providerId: "codex", model: "small", reasoningLevel: "low" };
+    const [settingsPlan, taskPlan] = [{ model: "large", reasoningLevel: "high" }, choice].map(build => ({ setup: { summary: "Feature", steps: featureSteps(t, "pr", build) } }));
+    const apply = (plan: object) => t.harness.behavior.callAgentTool("treelanes_apply_setup", plan, t.agent);
+    await t.harness.behavior.callAgentTool("treelanes_deliver", { stage: "tdd", task: { ...t.task, kind: "feature", deliveryTarget: "pr", stepChoices: { build: choice } } }, t.agent);
+    expect((await t.context()).stepChoices).toEqual({ build: choice });
+    expect((t.sends.at(-1) as { input?: { text: string }[] }).input![0]!.text).toContain(`"execution":${JSON.stringify(choice)}`);
+    await expect(apply(settingsPlan)).rejects.toThrow('Template step "build" must use model "small" from the Saved Task.');
+    await apply(taskPlan);
+    await t.idle();
+    expect(t.requests.at(-1)).toMatchObject(choice);
+    await t.harness.behavior.callAgentTool("treelanes_recover", { reason: "Needs a plan change", nextAction: "Inspect the parser and rerun the regression" },
+      { ...t.agent, threadId: t.threads.at(-1)!.id });
+    await t.harness.behavior.runSchedule("reconcile-worktrees");
+    expect((await t.context()).automaticSetup).toMatchObject({ kind: "recovery", status: "started" });
+    await expect(apply(settingsPlan)).rejects.toThrow('Template step "build" must use model "small" from the Saved Task.');
+    await apply(taskPlan);
+    expect((await t.context()).automaticSetup.status).toBe("applied");
+  });
+
+  it("plans again after the user returns a stuck setup to Design and corrects the step choice", async () => {
+    const t = await setup(false, { useInitiatingThread: true });
+    t.root.providerId = "codex";
+    const choice = { providerId: "codex", model: "small", reasoningLevel: "low" };
+    const other = { providerId: "codex", model: "large", reasoningLevel: "high" };
+    const [otherPlan, taskPlan] = [other, choice].map(build => ({ setup: { summary: "Feature", steps: featureSteps(t, "pr", build) } }));
+    const apply = (plan: object) => t.harness.behavior.callAgentTool("treelanes_apply_setup", plan, t.agent);
+    const task = { ...t.task, kind: "feature", deliveryTarget: "pr", stepChoices: { build: choice } };
+    await t.harness.behavior.callAgentTool("treelanes_deliver", { stage: "tdd", task }, t.agent);
+    expect(t.sends).toHaveLength(1);
+    // The chosen model leaves the live catalog after the task is saved.
+    t.harness.inspection.sdk.stub("providers.models", async () => ({ modelLoadError: null, permissionCeiling: "auto", providers: [{ id: "codex", available: true }], selectedOnlyModels: [],
+      models: [{ id: "large", model: "large", displayName: "large", description: "Test model", isDefault: true, defaultReasoningEffort: "high",
+        supportedReasoningEfforts: [{ reasoningEffort: "high", description: "High" }] }] }) as never);
+    await expect(apply(taskPlan)).rejects.toThrow(/"small" is not available in the live catalog/);
+    await expect(apply(otherPlan)).rejects.toThrow('Template step "build" must use model "small" from the Saved Task.');
+    await expect(t.harness.behavior.callAgentTool("treelanes_set_task", { ...task, stepChoices: { build: other } }, t.agent)).rejects.toThrow("Setup workers cannot change the authorized task.");
+    await t.harness.behavior.callRpc("moveCard", { environmentId: "env", stage: "design" });
+    await t.harness.behavior.callAgentTool("treelanes_set_task", { ...task, stepChoices: { build: other } }, t.agent);
+    await t.harness.behavior.callAgentTool("treelanes_start", {}, t.agent);
+    expect(t.sends).toHaveLength(2);
+    await apply(otherPlan);
+    expect((await t.context()).activeStep).toMatchObject({ id: "build", execution: other });
+  });
+
+  it("rejects a Saved Task step choice with no template step, no live model, or a stage worker as its source", async () => {
+    const t = await setup();
+    const choice = { providerId: "codex", model: "small", reasoningLevel: "low" };
+    const steps = featureSteps(t, "local", choice);
+    const save = (task: object, agent = t.agent) => t.harness.behavior.callAgentTool("treelanes_set_task", { ...t.task, ...task }, agent);
+    await expect(save({ stepChoices: { build: choice } })).rejects.toThrow("A step choice needs a task kind.");
+    await expect(save({ kind: "feature", stepChoices: { implement: choice } }))
+      .rejects.toThrow('Step choice "implement" is not a feature template step. Use one of: build, quality, bug-hunt, simplify.');
+    await expect(save({ kind: "feature", stepChoices: { build: { model: "small" } } })).rejects.toThrow(/stepChoices\.build\.providerId/);
+    await expect(save({ kind: "feature", stepChoices: { build: { providerId: "codex", reasoningLevel: "low" } } })).rejects.toThrow(/An effort needs a model/);
+    // A plan accepts only the listed efforts, so a choice with another effort could never be planned.
+    await expect(save({ kind: "feature", stepChoices: { build: { providerId: "codex", model: "small", reasoningLevel: "minimal" } } })).rejects.toThrow(/stepChoices\.build\.reasoningLevel/);
+    await expect(save({ kind: "feature", stepChoices: { build: { providerId: "codex", model: "retired" } } }))
+      .rejects.toThrow('Step choice "build" cannot run. Model retired is not available for codex.');
+    t.harness.inspection.sdk.stub("providers.list", async () => { throw new Error("Host is offline"); });
+    await expect(save({ kind: "feature", stepChoices: { build: choice } })).rejects.toThrow("Could not check the step choice against the live catalog: Host is offline");
+    t.harness.inspection.sdk.stub("providers.list", async () => [{ id: "codex", displayName: "Codex", available: true }] as never);
+    const task = { kind: "feature", stepChoices: { build: choice }, setup: { summary: "Feature", steps } };
+    const large = structuredClone(task); Object.assign(large.setup.steps[0]!.execution, { model: "large" });
+    await expect(save(large)).rejects.toThrow('Template step "build" must use model "small" from the Saved Task.');
+    await save({ stepChoices: {} });
+    expect((await t.context()).taskRevision).toBe(1);
+    await save(task);
+    await t.harness.behavior.callAgentTool("treelanes_start", {}, t.agent);
+    expect(t.requests.at(-1)).toMatchObject(choice);
+    const worker = { ...t.agent, threadId: t.threads[1]!.id };
+    await expect(save({ ...task, stepChoices: {} }, worker)).rejects.toThrow("Only the orchestrator can change a step choice.");
+    await expect(save({ ...task, stepChoices: { build: choice, quality: choice } }, worker)).rejects.toThrow("Only the orchestrator can change a step choice.");
+    // A saved choice that a later template or catalog no longer has does not block an unrelated update.
+    const stale = { ...task, stepChoices: { build: choice, removed: { providerId: "gone" } } };
+    t.bb.storage.database().prepare("UPDATE worktree_task_contexts SET context_json = ? WHERE environment_id = 'env'").run(JSON.stringify({ ...t.task, ...stale }));
+    await save({ ...stale, outcome: "Fix the reported bug and keep the step choices" }, worker);
+    expect((await t.context()).task.stepChoices).toEqual(stale.stepChoices);
   });
 
   it.each([true, false])("uses a saved orchestrator harness and its catalog defaults with initiating-thread reuse %s", async reuse => {

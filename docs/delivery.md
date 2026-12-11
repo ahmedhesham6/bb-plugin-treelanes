@@ -99,8 +99,9 @@ type SetupStep = {
 - Common and stage checks add to each step's checks.
 - The board rejects a missing or ambiguous choice and puts no default in its
   place.
-- Saved task map choices bind the template steps that have not started. The
-  [README](../README.md#settings) describes the task map.
+- Saved task map choices bind the template steps that have not started. A
+  `stepChoices` entry in the Saved Task replaces the choice for one step of
+  that task. The [README](../README.md#settings) describes the task map.
 - The board stores the resolved choice before dispatch.
   `execution.selectedSkills` holds skill references from board context. It
   limits no tools; the existing permission settings apply.

@@ -49,6 +49,8 @@ _Avoid_: Quality Loop
 
 **Task Map**: The Settings section that lists each task kind's template steps, plus the orchestrator and automatic titles, with a harness, model, and effort for each. A saved choice binds setup planning and validation for steps that have not started. "Orchestrator chooses" leaves the choice open. Settings and health report a saved choice that the live catalog cannot run.
 
+**Step Choice**: A harness, model, and effort that the user sets for one template step of one Saved Task. It replaces the Task Map choice for that step in that task and binds the plan in the same way. A setup worker or a board-dispatched stage worker cannot change it.
+
 **Checked Setup**: A completed Task Setup with its actual Completion Receipts, or matching PR merge. It is an example for future tasks, not approval or evidence for new work.
 
 **Automatic Delivery**: An authorized Saved Task submitted once so the board manages setup planning and worker dispatch.

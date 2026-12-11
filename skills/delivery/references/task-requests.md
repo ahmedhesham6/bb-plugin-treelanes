@@ -26,6 +26,20 @@ After saving, read context again. The returned `taskRevision` governs fresh evid
 
 Existing tasks may use `deliveryStages` and `stageChecks` instead of `setup`. Prefer `setup` alone. A matching legacy stage list is accepted and removed; a conflicting list needs correction. Legacy stage lists are ordered and unique; TDD includes Quality. Without either plan, the full chain applies.
 
+## Step choice for one task
+
+When the user names a harness, model, or effort for a step of this task, save it in the task's `stepChoices` by template step ID:
+
+```json
+{"kind":"bug-fix","stepChoices":{"fix":{"providerId":"catalog-provider-id","model":"catalog-model-id","reasoningLevel":"high"}}}
+```
+
+Use the provider ID, the `model` value, and an effort that the model supports, exactly as `treelanes_catalog` lists them. An entry needs a `providerId`; an effort needs a model. Add a `confirmations` entry that cites the request. The entry replaces the Settings task map choice for that step in this task only, and the board binds the plan to it. A step ID that the kind's template does not have fails with the list of valid IDs.
+
+Add, change, or remove an entry only at the user's request. A recommendation or a worker result does not permit it. Save it in Design, before setup planning: a setup worker cannot change the task, and a board-dispatched stage worker cannot change a step choice. For a choice that applies to later tasks too, the user edits the task map in Settings.
+
+If a saved choice cannot run when setup planning starts, report the board's error and end. The user moves the card back to Design. The Design owner then saves the corrected choice, and Start or a move to TDD plans again.
+
 ## Reopen PR Watch
 
 When the user requests changed work through a new workflow cycle, the saved orchestrator or current owner calls `treelanes_reopen` or `bb treelanes reopen '<JSON>'` with the current `taskRevision` and a `reason` that cites the request. Read context first. Reopen requires an unpaused automatic task in PR Watch; other running work and pending input must settle first.

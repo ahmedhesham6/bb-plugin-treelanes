@@ -199,6 +199,7 @@ Open Settings → Plugins → Treelanes.
   ```text
   plan a template step
     saved harness, model, effort  → the plan must use them; a plan that differs is rejected
+    your choice for one task      → replaces the saved choice for that step in that task
     "Orchestrator chooses"        → the orchestrator picks from the live catalog
     saved choice not in catalog   → Settings and `bb treelanes health` report it
   ```

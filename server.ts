@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   defineRpcContract,
   type BbPluginApi,
@@ -19,7 +20,7 @@ import { buildStagePrompt, DEFAULT_STAGE_PROMPTS } from "./stage-prompts";
 import { setupProposalSchema } from "./setup-request";
 import { sidebar, sidebarMigrations } from "./sidebar/server";
 import { importMigration, importOldData } from "./import-data";
-import { choicesSchema, type Choices, liveCatalog, requireStepChoices, stepChoices, taskMapLayout, taskMapMigration, taskMapStore } from "./task-map";
+import { choicesSchema, type Choices, liveCatalog, requireStepChoices, requireTemplateStepChoices, stepChoices, taskMapLayout, taskMapMigration, taskMapStore } from "./task-map";
 import {
   DEFAULT_STAGE,
   STAGE_IDS,
@@ -1019,7 +1020,7 @@ export default async function plugin(bb: BbPluginApi) {
     const nextStep = saved.task?.setup ? nextSetupStep(saved.task.setup, state.active_step_id) : null;
     const executionRow = db.prepare("SELECT execution_json FROM worktree_stage_thread_launches WHERE environment_id = ? AND stage = ? AND stage_updated_at = ?")
       .get(environmentId, state.stage, state.updated_at) as { execution_json: string | null } | undefined;
-    return { stepChoices: stepChoices(saved.task?.kind, taskMap.read()), environmentId, stage: state.stage, stageUpdatedAt: state.updated_at,
+    return { stepChoices: stepChoices(saved.task, taskMap.read()), environmentId, stage: state.stage, stageUpdatedAt: state.updated_at,
       ownerThreadId: state.owner_thread_id ?? null, taskRevision: saved.revision, task: saved.task,
       automaticSetup: setupAutomation.latest(environmentId) ?? null,
       orchestratorThreadId: setupAutomation.orchestrator(environmentId),
@@ -1042,14 +1043,27 @@ export default async function plugin(bb: BbPluginApi) {
       throw new Error("Keep the current stage in the delivery plan. Complete it before continuing.");
     }
     const current = taskFor(context.environmentId);
-    // A board-dispatched stage worker cannot loosen its own gate; the orchestrator and the user's thread can.
-    if (current.task?.requiredChecks.some(check => !task.requiredChecks.includes(check)) &&
-        threadId !== setupAutomation.orchestrator(context.environmentId) &&
-        db.prepare("SELECT 1 FROM worktree_stage_thread_launches WHERE environment_id = ? AND thread_id = ?").get(context.environmentId, threadId)) {
+    // A board-dispatched stage worker cannot loosen its own gate or change a step choice; the orchestrator and the user's thread can.
+    const boardWorker = () => threadId !== setupAutomation.orchestrator(context.environmentId) &&
+      Boolean(db.prepare("SELECT 1 FROM worktree_stage_thread_launches WHERE environment_id = ? AND thread_id = ?").get(context.environmentId, threadId));
+    if (current.task?.requiredChecks.some(check => !task.requiredChecks.includes(check)) && boardWorker()) {
       throw new Error("Only the orchestrator can remove a required check. Keep every saved requiredChecks entry.");
     }
+    if (task.stepChoices && !Object.keys(task.stepChoices).length) delete task.stepChoices;
+    const choicesChanged = !isDeepStrictEqual(current.task?.stepChoices ?? {}, task.stepChoices ?? {});
+    if (choicesChanged && boardWorker()) throw new Error("Only the orchestrator can change a step choice. Keep the saved stepChoices.");
     if (current.task?.deliveryTarget === "pr" && task.deliveryTarget && task.deliveryTarget !== "pr") throw new Error("Keep PR Watch as the delivery target. Pause the task if its authority changed.");
     task.deliveryTarget ??= current.task?.deliveryTarget;
+    // An unchanged choice stays valid, so a template or catalog change does not block later task updates.
+    if (choicesChanged || task.kind !== current.task?.kind) requireTemplateStepChoices(task);
+    if (choicesChanged) {
+      // A choice the live catalog cannot run fails here, in Design, and not later in setup planning.
+      const catalog = await liveCatalog(bb.sdk, task.stepChoices ?? {}, context.environmentId).catch(error => {
+        throw new Error(`Could not check the step choice against the live catalog: ${error instanceof Error ? error.message : String(error)}`);
+      });
+      const problem = catalog.problems[0];
+      if (problem) throw new Error(`Step choice ${JSON.stringify(problem.slot)} cannot run. ${problem.message}`);
+    }
     requirePrWatch(task);
     normalizeLegacyDeliveryStages(task);
     const state = readWorktreeState.get(context.environmentId) as WorktreeStateRow;
@@ -1062,7 +1076,7 @@ export default async function plugin(bb: BbPluginApi) {
       const active = task.setup.steps.findIndex(step => step.id === state.active_step_id);
       validateKindSteps(task, task.setup, active, activeFixed);
       // Settings bind steps that have not started; started and completed steps keep their choice.
-      requireStepChoices(task.kind, task.setup.steps.slice(active < 0 ? 0 : active + Number(activeFixed)), taskMap.read());
+      requireStepChoices(task, task.setup.steps.slice(active < 0 ? 0 : active + Number(activeFixed)), taskMap.read());
     }
     validateSetupRevision(current.task?.setup, task.setup, state.active_step_id, state.stage, activeFixed);
     const correctedSelection = launch && ["failed", "blocked"].includes(launch.status) && !prepared?.execution_json &&

@@ -80,7 +80,7 @@ export function TaskMapSettings() {
   return (
     <div className="flex flex-col gap-5">
       <p className="text-sm leading-5 text-muted-foreground">
-        Choose the harness, model and effort for each step. The board uses a saved choice in setup planning and rejects a plan that changes it. {CHOOSES} lets the orchestrator decide.
+        Choose the harness, model and effort for each step. The board uses a saved choice in setup planning and rejects a plan that changes it. {CHOOSES} lets the orchestrator decide. For another choice in one task, ask for it in that task's thread.
       </p>
       <section>
         <h3 className="text-sm font-semibold text-foreground">Shared</h3>
