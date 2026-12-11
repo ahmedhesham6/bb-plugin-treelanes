@@ -38,6 +38,8 @@ Use the provider ID, the `model` value, and an effort that the model supports, e
 
 Add, change, or remove an entry only at the user's request. A recommendation or a worker result does not permit it. Save it in Design, before setup planning: a setup worker cannot change the task, and a board-dispatched stage worker cannot change a step choice. For a choice that applies to later tasks too, the user edits the task map in Settings.
 
+If a saved choice cannot run when setup planning starts, report the board's error and end. The user moves the card back to Design. The Design owner then saves the corrected choice, and Start or a move to TDD plans again.
+
 ## Reopen PR Watch
 
 When the user requests changed work through a new workflow cycle, the saved orchestrator or current owner calls `treelanes_reopen` or `bb treelanes reopen '<JSON>'` with the current `taskRevision` and a `reason` that cites the request. Read context first. Reopen requires an unpaused automatic task in PR Watch; other running work and pending input must settle first.

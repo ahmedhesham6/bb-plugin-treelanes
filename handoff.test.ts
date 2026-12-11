@@ -498,6 +498,31 @@ describe("saved stage evidence", () => {
     expect((await t.context()).automaticSetup.status).toBe("applied");
   });
 
+  it("plans again after the user returns a stuck setup to Design and corrects the step choice", async () => {
+    const t = await setup(false, { useInitiatingThread: true });
+    t.root.providerId = "codex";
+    const choice = { providerId: "codex", model: "small", reasoningLevel: "low" };
+    const other = { providerId: "codex", model: "large", reasoningLevel: "high" };
+    const [otherPlan, taskPlan] = [other, choice].map(build => ({ setup: { summary: "Feature", steps: featureSteps(t, "pr", build) } }));
+    const apply = (plan: object) => t.harness.behavior.callAgentTool("treelanes_apply_setup", plan, t.agent);
+    const task = { ...t.task, kind: "feature", deliveryTarget: "pr", stepChoices: { build: choice } };
+    await t.harness.behavior.callAgentTool("treelanes_deliver", { stage: "tdd", task }, t.agent);
+    expect(t.sends).toHaveLength(1);
+    // The chosen model leaves the live catalog after the task is saved.
+    t.harness.inspection.sdk.stub("providers.models", async () => ({ modelLoadError: null, permissionCeiling: "auto", providers: [{ id: "codex", available: true }], selectedOnlyModels: [],
+      models: [{ id: "large", model: "large", displayName: "large", description: "Test model", isDefault: true, defaultReasoningEffort: "high",
+        supportedReasoningEfforts: [{ reasoningEffort: "high", description: "High" }] }] }) as never);
+    await expect(apply(taskPlan)).rejects.toThrow(/"small" is not available in the live catalog/);
+    await expect(apply(otherPlan)).rejects.toThrow('Template step "build" must use model "small" from the Saved Task.');
+    await expect(t.harness.behavior.callAgentTool("treelanes_set_task", { ...task, stepChoices: { build: other } }, t.agent)).rejects.toThrow("Setup workers cannot change the authorized task.");
+    await t.harness.behavior.callRpc("moveCard", { environmentId: "env", stage: "design" });
+    await t.harness.behavior.callAgentTool("treelanes_set_task", { ...task, stepChoices: { build: other } }, t.agent);
+    await t.harness.behavior.callAgentTool("treelanes_start", {}, t.agent);
+    expect(t.sends).toHaveLength(2);
+    await apply(otherPlan);
+    expect((await t.context()).activeStep).toMatchObject({ id: "build", execution: other });
+  });
+
   it("rejects a Saved Task step choice with no template step, no live model, or a stage worker as its source", async () => {
     const t = await setup();
     const choice = { providerId: "codex", model: "small", reasoningLevel: "low" };

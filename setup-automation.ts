@@ -78,9 +78,17 @@ export function createSetupAutomation(bb: BbPluginApi, db: Db, hooks: {
   function openDesignGate(env: string) {
     const job = latest(env);
     const state = hooks.context(env);
-    if (!job || job.kind === "recovery" || job.status !== "pending" || state.stage !== "tdd" || state.task?.setup) return;
-    db.prepare("UPDATE worktree_setup_requests SET stage_updated_at = ?, task_revision = ? WHERE id = ?")
-      .run(state.stageUpdatedAt, state.taskRevision, job.id);
+    if (!job || job.kind === "recovery" || job.status === "applied" || state.stage !== "tdd" || state.task?.setup) return;
+    if (job.status === "pending") {
+      db.prepare("UPDATE worktree_setup_requests SET stage_updated_at = ?, task_revision = ? WHERE id = ?")
+        .run(state.stageUpdatedAt, state.taskRevision, job.id);
+      return;
+    }
+    // A request that had a worker belongs to the stage before the return to Design. Plan again with a new one.
+    db.transaction(() => {
+      db.prepare("UPDATE worktree_setup_requests SET status = 'stale', last_error = 'Task returned to Design' WHERE id = ?").run(job.id);
+      insert(env, job.kind, job.reason);
+    })();
   }
   function refreshInitial(env: string) {
     const job = latest(env);
