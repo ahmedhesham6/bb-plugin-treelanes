@@ -14,6 +14,7 @@ import {
 } from "./git-reads";
 import { setupPlanSchema } from "./setup-plan";
 import { TASK_KINDS } from "./task-kinds";
+import { taskStepChoicesSchema } from "./task-map";
 
 const MAX_TEXT_LENGTH = 4_096;
 const MAX_LIST_ITEMS = 128;
@@ -55,6 +56,8 @@ export const taskContextSchema = z
     requiredChecks: z.array(checkNameSchema).max(MAX_LIST_ITEMS),
     allowedActions: boundedList,
     kind: z.enum(TASK_KINDS).optional(),
+    stepChoices: taskStepChoicesSchema.optional()
+      .describe("Only at the user's request: the harness, model and effort for a template step of this task, by step ID. Each entry replaces the Settings task map choice for that step and binds the plan. Cite the request in confirmations."),
     deliveryTarget: z.enum(["pr", "local"]).optional(),
     deliveryStages: deliveryStagesSchema.optional(),
     stageChecks: stageChecksSchema.optional(),

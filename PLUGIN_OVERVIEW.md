@@ -4,7 +4,7 @@ Each task gets one Git worktree, one card on the board, and its own agents. You 
 
 - **Board**: one card per Git worktree, with its unsettled threads. Cards move through Tickets, Design, TDD, Quality Loop, Simplify and PR Watch to Done. Code Review has its own lane.
 - **Sidebar**: one Main Thread per worktree, with the worktree's other threads below it. Settle a thread to take it off the board, or snooze it until later.
-- **Task map**: a Settings section that sets the harness, model and effort for each step of each task kind. The board rejects a plan that differs from a saved choice.
+- **Task map**: a Settings section that sets the harness, model and effort for each step of each task kind. The board rejects a plan that differs from a saved choice. You can set another choice for one task.
 - **Delivery skills**: `/delivery`, `/grilling`, `/tdd`, `/simplify`, `/babysit-pr` and the skills they use ship with the plugin.
 
 ## How it works

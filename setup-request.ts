@@ -103,7 +103,7 @@ type SetupPromptInput = {
   activeStepId: string | null;
   recoveryReason: string | null;
   task?: Pick<TaskContext, "kind" | "deliveryTarget">;
-  /** Saved Settings choices for the kind's template steps, by step ID. */
+  /** Binding choices for the kind's template steps, by step ID. */
   stepChoices?: Choices;
 };
 
@@ -118,6 +118,6 @@ export function buildSetupPrompt(input: SetupPromptInput): string {
     `Assignment: ${JSON.stringify({ environmentId: input.environmentId, requestId: input.requestId,
       taskRevision: input.taskRevision, stage: input.stage, activeStepId: input.activeStepId,
       recoveryReason: input.recoveryReason?.slice(0, 2048) ?? null })}`,
-    ...(template.length ? [`Task kind ${input.task!.kind}: copy these template steps in order with the same id, stage and checks, and put their skills in execution.skills. A template execution value comes from the Settings task map and binds that step's providerId, model and reasoningLevel. You may edit title and instructions and add steps, checks and skills. Template: ${JSON.stringify(template)}`] : []),
+    ...(template.length ? [`Task kind ${input.task!.kind}: copy these template steps in order with the same id, stage and checks, and put their skills in execution.skills. A template execution value comes from the Saved Task's stepChoices or the Settings task map and binds that step's providerId, model and reasoningLevel. You may edit title and instructions and add steps, checks and skills. Template: ${JSON.stringify(template)}`] : []),
   ].join("\n");
 }

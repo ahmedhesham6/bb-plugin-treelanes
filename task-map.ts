@@ -1,6 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { SetupStep } from "./setup-plan";
+import { REASONING_LEVELS } from "./step-execution";
 import { kindSteps, TASK_KINDS, type TaskKind } from "./task-kinds";
 
 type Db = ReturnType<BbPluginApi["storage"]["database"]>;
@@ -15,6 +16,15 @@ const name = z.string().min(1).max(128);
 export const choiceSchema = z.object({ providerId: name.optional(), model: name.optional(), reasoningLevel: name.optional() }).strict()
   .refine(choice => (!choice.model || choice.providerId) && (!choice.reasoningLevel || choice.model), "An effort needs a model, and a model needs a harness.");
 export type Choice = z.infer<typeof choiceSchema>;
+
+/**
+ * A Saved Task's choices for template steps of its kind, by step ID. Each
+ * replaces the Settings choice for that step in that task and needs a harness.
+ */
+export const taskStepChoicesSchema = z.record(z.string().min(1).max(64),
+  z.object({ providerId: name, model: name.optional(), reasoningLevel: z.enum(REASONING_LEVELS).optional() }).strict()
+    .refine(choice => !choice.reasoningLevel || choice.model, "An effort needs a model."));
+type ChoiceTask = { kind?: TaskKind; deliveryTarget?: "pr" | "local"; stepChoices?: Choices };
 
 /** Slots are "orchestrator", "titles" and "<kind>/<step id>". */
 export const choicesSchema = z.record(z.string().min(1).max(128), choiceSchema);
@@ -60,31 +70,43 @@ export function taskMapStore(db: Db) {
   return { read, save: (choices: Choices) => save(choicesSchema.parse(choices)) };
 }
 
-/** Saved choices for the template steps of a task's kind, by step ID. */
-export function stepChoices(kind: TaskKind | undefined, choices: Choices): Choices {
-  if (!kind) return {};
-  return Object.fromEntries(Object.entries(choices).flatMap(([slot, choice]) =>
-    slot.startsWith(`${kind}/`) ? [[slot.slice(kind.length + 1), choice]] : []));
+/** Binding choices for the template steps of a task's kind, by step ID. A Saved Task choice replaces the Settings choice. */
+export function stepChoices(task: ChoiceTask | null | undefined, choices: Choices): Choices {
+  if (!task?.kind) return {};
+  const prefix = `${task.kind}/`;
+  return { ...Object.fromEntries(Object.entries(choices).flatMap(([slot, choice]) =>
+    slot.startsWith(prefix) ? [[slot.slice(prefix.length), choice]] : [])), ...task.stepChoices };
 }
 
-/** Reject a template step that differs from its saved Settings choice. */
-export function requireStepChoices(kind: TaskKind | undefined, steps: SetupStep[], choices: Choices): void {
-  for (const [stepId, choice] of Object.entries(stepChoices(kind, choices))) {
+/** Reject a template step that differs from its Saved Task choice or, without one, its Settings choice. */
+export function requireStepChoices(task: ChoiceTask | null | undefined, steps: SetupStep[], choices: Choices): void {
+  for (const [stepId, choice] of Object.entries(stepChoices(task, choices))) {
     const step = steps.find(candidate => candidate.id === stepId);
     if (!step) continue;
+    const source = task?.stepChoices?.[stepId] ? "the Saved Task" : "the Settings task map";
     for (const field of ["providerId", "model", "reasoningLevel"] as const) {
       if (choice[field] && step.execution[field] !== choice[field]) {
-        throw new Error(`Template step ${JSON.stringify(stepId)} must use ${field} ${JSON.stringify(choice[field])} from the Settings task map.`);
+        throw new Error(`Template step ${JSON.stringify(stepId)} must use ${field} ${JSON.stringify(choice[field])} from ${source}.`);
       }
     }
   }
 }
 
-/** Live harnesses, their models and efforts, and every saved choice they cannot run. */
-export async function liveCatalog(sdk: Sdk, choices: Choices) {
-  const providers = await sdk.providers.list();
+/** Reject a Saved Task choice for a step that its kind's template does not have. */
+export function requireTemplateStepChoices(task: ChoiceTask): void {
+  const ids = Object.keys(task.stepChoices ?? {});
+  if (!ids.length) return;
+  if (!task.kind) throw new Error("A step choice needs a task kind. Save kind with stepChoices.");
+  const template = kindSteps(task.kind, task.deliveryTarget).map(step => step.id);
+  const unknown = ids.find(id => !template.includes(id));
+  if (unknown) throw new Error(`Step choice ${JSON.stringify(unknown)} is not a ${task.kind} template step. Use one of: ${template.join(", ")}.`);
+}
+
+/** Live harnesses, their models and efforts, and every saved choice they cannot run. An environment routes the read to its host. */
+export async function liveCatalog(sdk: Sdk, choices: Choices, environmentId?: string) {
+  const providers = await sdk.providers.list(environmentId ? { environmentId } : undefined);
   const models = Object.fromEntries(await Promise.all(providers.filter(provider => provider.available).map(async provider => {
-    const result = await sdk.providers.models({ providerId: provider.id }).catch(() => null);
+    const result = await sdk.providers.models(environmentId ? { environmentId, providerId: provider.id } : { providerId: provider.id }).catch(() => null);
     return [provider.id, result && !result.modelLoadError ? result.models.map(model => ({
       model: model.model, name: model.displayName,
       efforts: model.supportedReasoningEfforts.map(effort => effort.reasoningEffort as string),
