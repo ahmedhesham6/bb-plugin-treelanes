@@ -70,7 +70,7 @@ flowchart LR
 - bb 0.50 or later.
 - Git.
 - At least one agent harness that bb supports, such as Claude Code or Codex.
-- [GitHub CLI](https://cli.github.com) (`gh`), signed in, for PR Watch.
+- [GitHub CLI](https://cli.github.com) (`gh`), signed in, for PR Watch. The `gh-pr-artifact` extension is optional; with it, PR Watch publishes evidence as pull request artifacts.
 
 ## Install
 

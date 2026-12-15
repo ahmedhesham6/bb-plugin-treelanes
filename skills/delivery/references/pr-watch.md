@@ -25,4 +25,27 @@ When the diff changes visible UI, run the changed app and capture the changed st
 
 Check `gh pr view --json body` to confirm each uploaded image appears. No UI change requires no screenshot.
 
+## PR artifacts
+
+A PR artifact is a Markdown or HTML report on the PR's Artifacts tab. Each version records the commit it describes. Use artifacts for full evidence, and keep the PR body short: the change, the accepted-risk lines, one screenshot for a UI change, and **Not verified**.
+
+Publish with `gh pr-artifact`. If the command is missing, run `gh extension install github/gh-pr-artifact`. Publish these names, and only those that apply:
+
+- `verification-report`: each check command you ran, its result, and the output that proves it. Include failed and skipped checks with their actual results.
+- `ui-walkthrough`: the before and after captures of each changed UI state, for a diff that changes visible UI.
+
+```sh
+gh pr-artifact publish <number> --name verification-report --body-file <report.md>
+gh pr-artifact publish <number> --name ui-walkthrough --body-file <report.md> \
+  --attach '<path>#<alt text>'
+```
+
+Reference each image or video in the report by the same relative path you give to `--attach`. Write the report files outside the worktree, or keep them out of Git.
+
+Publish after the push, because a version binds to the PR head commit. A new push makes the earlier version describe an old commit. After each push, including pushes made during `/babysit-pr`, rerun the affected checks and publish the same names again; the same name replaces your earlier version. Use `--commit <full OID>` only when the evidence describes a commit that is not the head.
+
+Run `gh pr-artifact list <number>` to confirm each artifact and its commit. In each pass, read artifacts that other authors publish, such as a bot review summary, and treat their claims as review feedback.
+
+Artifacts are a GitHub preview. If a publish fails because the feature or the permission is not available, put the same evidence in the PR body, record the failure with its output, and continue. An artifact adds to the PR body rules of `/pr-proof`; it does not replace them.
+
 Run `/babysit-pr` in the same worker until ready to merge, merged, or closed. Push each batch of fixes, monitor the new commit's checks and review comments, fix valid findings, reply with evidence, and resolve addressed threads under the skill's reviewer rules. Request re-review when needed. Repeat after each check or review event; a push or one clean pass does not end the watch. Report ready only when required checks are green, no actionable threads remain, the branch is current, and required approval is present. Keep the card in PR Watch; leave merge to the user.
