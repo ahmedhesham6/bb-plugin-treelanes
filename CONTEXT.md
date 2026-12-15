@@ -33,7 +33,10 @@ _Avoid_: Code Review
 **Code Review**: A `/code-review` review of external changes that reports findings and makes no code changes. It is not part of Implementation and starts no later stage.
 _Avoid_: Quality Loop
 
-**PR Watch**: The final delivery stage when the Saved Task includes a pull request. It collects all implementation files from staged, unstaged, and untracked changes, commits and pushes them, reuses the open pull request for the current branch and base or creates a ready-for-review pull request, then watches it. It fixes check failures caused by the branch. It records unrelated, existing, flaky, or missing-service failures and continues to the pull request. When it creates a pull request, it uses `/show-me` to write the description, then continues `/babysit-pr`. When the branch changes the UI, it captures the running UI and uses GitHub CLI to upload at least one screenshot to the pull request body.
+**PR Watch**: The final delivery stage when the Saved Task includes a pull request. It collects all implementation files from staged, unstaged, and untracked changes, commits and pushes them, reuses the open pull request for the current branch and base or creates a ready-for-review pull request, then watches it. It fixes check failures caused by the branch. It records unrelated, existing, flaky, or missing-service failures and continues to the pull request. When it creates a pull request, it uses `/show-me` to write the description, then continues `/babysit-pr`. When the branch changes the UI, it captures the running UI and uses GitHub CLI to upload at least one screenshot to the pull request body. It publishes check evidence and UI captures as PR Artifacts and publishes them again after each push.
+
+**PR Artifact**: A named Markdown or HTML report on a pull request's Artifacts tab. Each version records the commit it describes. PR Watch publishes `verification-report` and, for a UI change, `ui-walkthrough`.
+_Avoid_: GitHub Actions artifact
 
 **Saved Task**: The authorized outcome, scope, decisions, constraints, planned stages, checks, and allowed actions that workers share for a Worktree Card.
 
