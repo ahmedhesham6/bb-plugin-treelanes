@@ -5,7 +5,7 @@ import {
   type NewThreadRequest,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { captureWorkspace, completionEvidenceSchema, onlyNonTaskFailures, taskContextSchema, type TaskContext } from "./stage-evidence";
+import { showsFailedRun, captureWorkspace, completionEvidenceSchema, onlyNonTaskFailures, taskContextSchema, type TaskContext } from "./stage-evidence";
 import { nextDeliveryStage, requiredStageChecks } from "./delivery-plan";
 import { activeSetupStep, nextSetupStep, normalizeLegacyDeliveryStages, preserveCompletedSteps, requirePrWatch, validateSetupRevision } from "./setup-plan";
 import { resolveStepExecution } from "./step-execution";
@@ -14,6 +14,7 @@ import { validateKindSteps } from "./task-kinds";
 import { createSetupAutomation, setupAutomationMigration } from "./setup-automation";
 import { dispatchHoldMessage, findDispatchHolder, holdsDispatch } from "./dispatch";
 import { createThreadRetry, threadRetryMigration } from "./thread-retry";
+import { readGitWorkspaceStatus } from "./git-reads";
 import { createStageContinuation, stageContinuationMigration } from "./stage-continuation";
 import { createTddRepair, tddRepairMigration } from "./tdd-repair";
 import { buildStagePrompt, DEFAULT_STAGE_PROMPTS } from "./stage-prompts";
@@ -371,6 +372,13 @@ export default async function plugin(bb: BbPluginApi) {
     ...sidebarMigrations,
     importMigration,
     taskMapMigration,
+    `CREATE TABLE worktree_finished_pull_requests (
+      environment_id TEXT NOT NULL, url TEXT NOT NULL, task_revision INTEGER NOT NULL,
+      PRIMARY KEY(environment_id, url)
+    );
+    INSERT OR IGNORE INTO worktree_finished_pull_requests
+      SELECT environment_id, json_extract(outcome_json, '$.pullRequest.url'), task_revision FROM worktree_setup_outcomes
+      WHERE json_extract(outcome_json, '$.pullRequest.url') IS NOT NULL;`,
   ]);
   const taskMap = taskMapStore(db);
   const sidebarState = sidebar(bb, db, {
@@ -664,8 +672,10 @@ export default async function plugin(bb: BbPluginApi) {
       throw new Error(`Set a model for provider ${providerId}.`);
     }
 
-    const previous = db.prepare("SELECT thread_id FROM worktree_stage_results WHERE environment_id = ? ORDER BY stage_updated_at DESC LIMIT 1")
-      .get(environmentId) as { thread_id: string } | undefined;
+    // Results from before the last Done belong to a finished task.
+    const previous = db.prepare(`SELECT thread_id FROM worktree_stage_results WHERE environment_id = ? AND stage_updated_at >
+      COALESCE((SELECT MAX(changed_at) FROM worktree_card_history WHERE environment_id = ? AND stage = 'done'), 0) ORDER BY stage_updated_at DESC LIMIT 1`)
+      .get(environmentId, environmentId) as { thread_id: string } | undefined;
     if (disposed || paused(environmentId) || taskFor(environmentId).revision !== savedRevision || (stageUpdatedAt !== undefined &&
         (readWorktreeState.get(environmentId) as WorktreeStateRow | undefined)?.updated_at !== stageUpdatedAt)) {
       throw new Error("The stage changed or paused before worker dispatch.");
@@ -844,6 +854,7 @@ export default async function plugin(bb: BbPluginApi) {
           !recordSetupOutcome(environmentId, "Pull request merge verified.", { pullRequest: mergedPr }))) {
         throw new Error("The saved setup must complete before Done.");
       }
+      if (mergedPr) saveFinishedPullRequest(environmentId, mergedPr);
       saveWorktreeState.run(environmentId, stage, savedNote, now);
       setOwner.run(null, environmentId, now);
       db.prepare("UPDATE worktree_cards SET active_step_id = ? WHERE environment_id = ?").run(nextStepId ?? null, environmentId);
@@ -967,7 +978,40 @@ export default async function plugin(bb: BbPluginApi) {
         !environment.branchName || result.pullRequest.headRefName !== environment.branchName) {
       throw new Error("Done requires a verified merged pull request for this worktree branch.");
     }
+    if (finishedBefore(environmentId, result)) throw new Error("This merged pull request belongs to the finished task of this worktree, not to the current one.");
     return result.pullRequest;
+  }
+
+  async function settleThread(threadId: string) {
+    const target = await bb.sdk.threads.get({ threadId });
+    const thread = (await listThreads(target.projectId)).find((row) => row.id === threadId);
+    if (!thread || !isWorktreeThread(thread)) {
+      throw new Error("This thread is not on the board.");
+    }
+    if (thread.hasPendingInteraction || hasLiveWork(thread)) {
+      throw new Error("This thread has live work or a pending question. Wait before settling it.");
+    }
+    await sidebarState.settle({ threadId });
+    bb.realtime.publish("board-changed", { environmentId: thread.environmentId });
+    return { ok: true as const };
+  }
+
+  async function unsettleThread(threadId: string) {
+    await bb.sdk.threads.get({ threadId });
+    if (!sidebarState.unsettle(threadId)) throw new Error("This thread is not settled.");
+  }
+
+  /** Remembers the pull request that ended a task, so it cannot end the next task of the same Git Worktree. */
+  function saveFinishedPullRequest(environmentId: string, pullRequest: Record<string, unknown>) {
+    if (typeof pullRequest.url !== "string") return;
+    db.prepare("INSERT OR IGNORE INTO worktree_finished_pull_requests VALUES (?, ?, ?)").run(environmentId, pullRequest.url, taskFor(environmentId).revision);
+  }
+
+  /** True when an earlier task of this worktree already ended with this pull request. */
+  function finishedBefore(environmentId: string, row: PullRequestRow) {
+    if (row.outcome !== "available" || typeof row.pullRequest.url !== "string") return false;
+    return Boolean(db.prepare("SELECT 1 FROM worktree_finished_pull_requests WHERE environment_id = ? AND url = ? AND task_revision < ?")
+      .get(environmentId, row.pullRequest.url, taskFor(environmentId).revision));
   }
 
   function prDelivery(task: TaskContext | null | undefined) {
@@ -1033,6 +1077,15 @@ export default async function plugin(bb: BbPluginApi) {
       ...(snapshot ? { workspaceDigest: await captureWorkspace(bb.sdk, environmentId) } : {}) };
   }
 
+  /** A choice the live catalog cannot run fails here, in Design, and not later in setup planning. */
+  async function requireRunnableStepChoices(task: TaskContext, environmentId: string) {
+    const catalog = await liveCatalog(bb.sdk, task.stepChoices ?? {}, environmentId).catch(error => {
+      throw new Error(`Could not check the step choice against the live catalog: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    const problem = catalog.problems[0];
+    if (problem) throw new Error(`Step choice ${JSON.stringify(problem.slot)} cannot run. ${problem.message}`);
+  }
+
   async function saveTaskContext(threadId: string, input: unknown) {
     if (setupAutomation.isPlanner(threadId)) throw new Error("Setup workers cannot change the authorized task.");
     const task = taskContextSchema.parse(input);
@@ -1056,14 +1109,7 @@ export default async function plugin(bb: BbPluginApi) {
     task.deliveryTarget ??= current.task?.deliveryTarget;
     // An unchanged choice stays valid, so a template or catalog change does not block later task updates.
     if (choicesChanged || task.kind !== current.task?.kind) requireTemplateStepChoices(task);
-    if (choicesChanged) {
-      // A choice the live catalog cannot run fails here, in Design, and not later in setup planning.
-      const catalog = await liveCatalog(bb.sdk, task.stepChoices ?? {}, context.environmentId).catch(error => {
-        throw new Error(`Could not check the step choice against the live catalog: ${error instanceof Error ? error.message : String(error)}`);
-      });
-      const problem = catalog.problems[0];
-      if (problem) throw new Error(`Step choice ${JSON.stringify(problem.slot)} cannot run. ${problem.message}`);
-    }
+    if (choicesChanged) await requireRunnableStepChoices(task, context.environmentId);
     requirePrWatch(task);
     normalizeLegacyDeliveryStages(task);
     const state = readWorktreeState.get(context.environmentId) as WorktreeStateRow;
@@ -1136,6 +1182,8 @@ export default async function plugin(bb: BbPluginApi) {
     task: taskContextSchema.omit({ setup: true, deliveryStages: true }), }).strict();
   async function deliverAutomatically(threadId: string, input: z.infer<typeof automaticDeliverySchema>) {
     const worktree = await worktreeForThread(threadId);
+    await finishMergedCard(worktree.environmentId);
+    if ((readWorktreeState.get(worktree.environmentId) as WorktreeStateRow | undefined)?.stage === "done") return startNextTask(threadId, worktree.environmentId, input);
     if (setupAutomation.enabled(worktree.environmentId)) {
       input.task.deliveryTarget ??= setupAutomation.requestedTarget(worktree.environmentId);
       return setupAutomation.enqueue(worktree.environmentId, threadId, taskContextSchema.parse(input.task));
@@ -1152,6 +1200,56 @@ export default async function plugin(bb: BbPluginApi) {
     const job = setupAutomation.enqueue(worktree.environmentId, threadId, taskContextSchema.parse(input.task));
     await setupAutomation.tick(worktree.environmentId);
     return { queued: true, requestId: job.id, instruction: initialStage === "design" ? "This thread is the task orchestrator. Stay in Design and use /grilling. Automation starts after a checked design completion or an explicit user move to TDD." : "Read fresh context and follow the setup assignment in this thread. The board dispatches children after the plan is saved." };
+  }
+  /** Moves a PR Watch card to Done now when its pull request is merged; the schedule can be minutes behind the user. */
+  async function finishMergedCard(env: string) {
+    if ((readWorktreeState.get(env) as WorktreeStateRow | undefined)?.stage !== "pr" || paused(env) || setupAutomation.pending(env)) return;
+    const row = (await readPullRequests([env]))[env];
+    if (row?.outcome === "available" && row.pullRequest.state === "merged" && !finishedBefore(env, row)) {
+      await moveWorktree(env, "done", "Pull request merge verified.", "automation", undefined, row);
+    }
+  }
+  // A Done card can take the next task of its Git Worktree. Earlier versions and receipts stay as history.
+  async function startNextTask(threadId: string, env: string, { stage: asked, task: input }: z.infer<typeof automaticDeliverySchema>) {
+    if (paused(env)) throw new Error("This worktree is paused. Ask the user to resume it before you deliver the next task.");
+    const stage = (await settings.get()).startInDesign ? "design" : asked;
+    const before = readWorktreeState.get(env) as WorktreeStateRow;
+    const task = taskContextSchema.parse({ ...input, deliveryTarget: input.deliveryTarget ?? "pr", setup: undefined, deliveryStages: undefined });
+    if (task.stepChoices && !Object.keys(task.stepChoices).length) delete task.stepChoices;
+    requireTemplateStepChoices(task);
+    if (task.stepChoices) await requireRunnableStepChoices(task, env);
+    const row = (await readPullRequests([env]))[env];
+    if (!row || row.outcome === "unavailable") throw new Error("Pull request status is unavailable, so the board cannot tell whether this branch is already merged. Try again.");
+    // bb can keep the old branch name, and its pull request, for a while after a switch.
+    const environment = await bb.sdk.environments.get({ environmentId: env });
+    const base = environment.mergeBaseBranch ?? environment.baseBranch ?? environment.defaultBranch ?? "main";
+    const status = await readGitWorkspaceStatus(bb.sdk, { environmentId: env, mergeBaseBranch: base });
+    if (status.outcome !== "available") throw new Error("Git status is unavailable, so the board cannot tell which branch this worktree is on. Try again.");
+    const branch = status.workspace.branch.currentBranch;
+    const finished = row.outcome === "available" && ["merged", "closed"].includes(row.pullRequest.state) ? row.pullRequest : null;
+    if (!branch || branch === base.replace(/^origin\//, "") || branch === finished?.headRefName) {
+      throw new Error(`This card is Done and the worktree is ${!branch ? "on no branch" : branch === finished?.headRefName ? "still on the branch of its finished pull request" : "on the base branch"}. Create a branch from the current base (git fetch origin && git switch -c <new-branch> origin/<base>), then call treelanes_deliver again with the same task. Do not start the work outside the board.`);
+    }
+    const { projectId } = await bb.sdk.threads.get({ threadId });
+    const revision = taskFor(env).revision + 1;
+    const version = Math.max(Date.now(), before.updated_at + 1);
+    const job = db.transaction(() => {
+      if (disposed || paused(env) || (readWorktreeState.get(env) as WorktreeStateRow).updated_at !== before.updated_at) throw new Error("The card changed. Read fresh context and try again.");
+      if (finished) saveFinishedPullRequest(env, finished);
+      db.prepare("INSERT OR REPLACE INTO worktree_task_contexts VALUES (?, ?, ?)").run(env, revision, JSON.stringify(task));
+      db.prepare("INSERT INTO worktree_task_versions VALUES (?, ?, ?, ?)").run(env, revision, JSON.stringify(task), version);
+      db.prepare("INSERT OR REPLACE INTO worktree_setup_projects VALUES (?, ?)").run(env, projectId);
+      // A live worker of the finished task must not be taken for a worker of the new one.
+      db.prepare("UPDATE worktree_stage_thread_launches SET status = 'paused', last_error = 'The task is Done' WHERE environment_id = ? AND status != 'paused'").run(env);
+      db.prepare("UPDATE worktree_cards SET stage = ?, updated_at = ?, active_step_id = NULL, owner_thread_id = ?, note = ? WHERE environment_id = ?")
+        .run(stage, version, stage === "design" ? threadId : null, task.outcome.slice(0, 500), env);
+      addWorktreeHistory.run(env, stage, "Next task after Done", "agent", version);
+      return setupAutomation.restart(env, threadId, task);
+    })();
+    bb.realtime.publish("board-changed", { environmentId: env, stage });
+    await setupAutomation.tick(env);
+    return { queued: true, requestId: job.id, stage, taskRevision: revision,
+      instruction: `The finished task stays as history. This thread is the orchestrator of the new task. ${stage === "design" ? "Stay in Design and use /grilling. Call treelanes_start only if the user already told you to start." : "Read fresh context and follow the setup assignment in this thread."}` };
   }
   const reopenRequestSchema = z.object({ taskRevision: z.number().int().positive(),
     reason: z.string().trim().min(1).max(2000) }).strict();
@@ -1184,7 +1282,7 @@ export default async function plugin(bb: BbPluginApi) {
       if ((thread.id !== threadId && hasLiveWork(thread)) || thread.hasPendingInteraction ||
           (await bb.sdk.threads.interactions.list({ threadId: thread.id })).length ||
           (await bb.sdk.threads.queuedMessages.list({ threadId: thread.id })).length) {
-        throw new Error("A thread has live work or pending input. Resolve it before reopening.");
+        throw new Error(`Thread ${thread.id} (${thread.title ?? "Untitled thread"}) has live work or pending input. If it only watches the pull request, stop it with \`bb thread stop ${thread.id}\`: the user's request for changed work covers that, and the new plan ends with a new watch. Then reopen. If it edits files or waits for the user, reopen after it settles.`);
       }
     }
     assertCurrent();
@@ -1246,8 +1344,13 @@ export default async function plugin(bb: BbPluginApi) {
 
   function setupPlaybooks(projectId: string | null) {
     if (!projectId) throw new Error("Give a project for checked setup history.");
-    return db.prepare("SELECT outcome_json FROM worktree_setup_outcomes WHERE project_id = ? ORDER BY completed_at DESC LIMIT 5")
-      .all(projectId).map(value => JSON.parse((value as { outcome_json: string }).outcome_json));
+    const rows = db.prepare("SELECT outcome_json FROM worktree_setup_outcomes WHERE project_id = ? ORDER BY completed_at DESC LIMIT 5")
+      .all(projectId) as { outcome_json: string }[];
+    // A plan needs the steps and how they ended, not the full check output of old work.
+    return rows.map(row => {
+      const { results = [], ...outcome } = JSON.parse(row.outcome_json) as { results?: { stepId: string; evidence?: { summary?: string; checks?: { name: string; status: string }[] } }[] };
+      return { ...outcome, results: results.map(({ stepId, evidence }) => ({ stepId, summary: evidence?.summary?.slice(0, 600), checks: evidence?.checks?.map(({ name, status }) => ({ name, status })) })) };
+    });
   }
 
   async function submitCompletion(threadId: string, input: unknown) {
@@ -1265,6 +1368,11 @@ export default async function plugin(bb: BbPluginApi) {
     if (evidence.checks.some(check => !check.evidence.trim())) throw new Error("Each check needs evidence or a reason.");
     if (evidence.checks.some(check => check.nonTaskFailure?.kind === "base" && !/\b[0-9a-f]{7,40}\b/i.test(check.nonTaskFailure.diagnosis)))
       throw new Error("A base failure diagnosis must name the base commit (7-40 hex characters) where the same failure reproduces.");
+    const contradiction = evidence.checks.find(check => check.status === "passed" && check.nonTaskFailure);
+    if (contradiction) throw new Error(`Check "${contradiction.name}" cannot have both status passed and nonTaskFailure. If it ran and passed, remove nonTaskFailure. If it did not, give its actual status.`);
+    // Step checks can quote a failing run on purpose, such as a reproduction. A check of the whole task cannot.
+    const failedRun = evidence.checks.find(check => check.status === "passed" && context.task?.requiredChecks.includes(check.name) && showsFailedRun(check.evidence));
+    if (failedRun) throw new Error(`Check "${failedRun.name}" has status passed, but its evidence shows a failed run. If the last run failed, give status failed; when the same test fails on the base commit or a service is missing, add nonTaskFailure and the stage can go on. If the last run passed, quote its result.`);
     const nonTaskFailure = (check: typeof evidence.checks[number]) =>
       prDelivery(context.task) && evidence.stage !== "design" && Boolean(check.nonTaskFailure) && check.status !== "passed";
     const missingChecks = context.requiredChecks.filter(name => {
@@ -1275,7 +1383,7 @@ export default async function plugin(bb: BbPluginApi) {
     const waitingForUser = prDelivery(context.task) && evidence.stage !== "design" && onlyNonTaskFailures(context.requiredChecks, evidence);
     const problem = [
       !evidence.decisionsResolved ? "Resolve the required decisions before completion." : "",
-      evidence.openFindings.length ? `Resolve the required findings before completion: ${evidence.openFindings.join("; ")}` : "",
+      evidence.openFindings.length ? `Resolve the required findings before completion: ${evidence.openFindings.join("; ")}. If an entry is a note and not a defect for this step to fix, move it to summary and submit again with openFindings empty.` : "",
       missingChecks.length ? `Required check has not passed: ${missingChecks.join("; ")}` : "",
       failedChecks.length ? `Failed checks: ${failedChecks.map(check => check.name).join("; ")}` : "",
     ].filter(Boolean).join(" ") || (waitingForUser ? "No required check passed. Every required check failed for base or environment reasons."
@@ -1467,7 +1575,8 @@ export default async function plugin(bb: BbPluginApi) {
           continue;
         }
         if (state.stage === "pr") {
-          const pr = pullRequests[card.environmentId];
+          const row = pullRequests[card.environmentId];
+          const pr: PullRequestRow | undefined = row && finishedBefore(card.environmentId, row) ? { outcome: "absent" } : row;
           if (pr?.outcome === "available" && pr.pullRequest.state === "merged") {
             await moveWorktree(card.environmentId, "done", "Pull request merge verified.", "automation", undefined, pr);
             continue;
@@ -1500,7 +1609,7 @@ export default async function plugin(bb: BbPluginApi) {
               return latest?.updated_at === state.updated_at && latest.owner_thread_id === state.owner_thread_id &&
                 taskFor(card.environmentId).revision === saved.revision && !paused(card.environmentId) &&
                 !blockedAttempt(card.environmentId) && !readResult.get(card.environmentId, state.updated_at) && !setupAutomation.pending(card.environmentId);
-            });
+            }, (threads.find(thread => thread.id === state.owner_thread_id)?.activity?.activeBackgroundCommandCount ?? 0) > 0);
         }
         // Old requests cannot restart work after an explicit stage change.
         db.prepare(`UPDATE worktree_stage_thread_launches SET status = 'paused', last_error = 'Superseded by a newer stage'
@@ -1614,7 +1723,9 @@ export default async function plugin(bb: BbPluginApi) {
         else if (holder) status = "waiting-for-thread";
         else if (launch.last_error) status = "evidence-stale";
         else if (card.stage !== "pr" && !readResult.get(card.environmentId, card.stageUpdatedAt)) {
-          status = "evidence-needed"; error = "The worker is idle without completion evidence. It may have been stopped; no automatic restart was attempted.";
+          status = "evidence-needed"; error = listed.find(thread => thread.id === owner.id)?.activity?.activeBackgroundCommandCount
+            ? "The worker is idle while its own background command runs. The board wakes it if the command does not end in 45 minutes."
+            : "The worker is idle without completion evidence. It may have been stopped; no automatic restart was attempted.";
         } else return [];
       }
       return [{ environmentId: card.environmentId, projectId: card.projectId, stage: card.stage,
@@ -1761,19 +1872,7 @@ export default async function plugin(bb: BbPluginApi) {
       const thread = await bb.sdk.threads.spawn(request);
       return { threadId: thread.id };
     },
-    settleThread: async ({ threadId }) => {
-      const target = await bb.sdk.threads.get({ threadId });
-      const thread = (await listThreads(target.projectId)).find((row) => row.id === threadId);
-      if (!thread || !isWorktreeThread(thread)) {
-        throw new Error("This thread is not on the board.");
-      }
-      if (thread.hasPendingInteraction || hasLiveWork(thread)) {
-        throw new Error("This thread has live work or a pending question. Wait before settling it.");
-      }
-      await sidebarState.settle({ threadId });
-      bb.realtime.publish("board-changed", { environmentId: thread.environmentId });
-      return { ok: true as const };
-    },
+    settleThread: ({ threadId }) => settleThread(threadId),
     getComposerDefaults: async ({ threadId }) => {
       const [thread, execution] = await Promise.all([
         bb.sdk.threads.get({ threadId }),
@@ -1879,7 +1978,7 @@ export default async function plugin(bb: BbPluginApi) {
     async execute(_input, context) { return JSON.stringify(setupPlaybooks(context.projectId)); },
   });
 
-  bb.agents.registerTool({ name: "treelanes_deliver", description: "Register the task once. New tasks wait in Design by default. This thread remains the orchestrator; after checked Design completion or explicit user Start it plans from live catalogs, then the board dispatches children. Do not start TDD from an unconfirmed design.",
+  bb.agents.registerTool({ name: "treelanes_deliver", description: "Register the task once. When this worktree's card is Done, first create a branch from the current base; the same call then starts the next task. A new task while the card is not Done needs its own worktree. New tasks wait in Design by default. This thread remains the orchestrator; after checked Design completion or explicit user Start it plans from live catalogs, then the board dispatches children. Do not start TDD from an unconfirmed design.",
     parameters: automaticDeliverySchema,
     async execute(input, context) { return JSON.stringify(await deliverAutomatically(context.threadId, input)); },
   });
@@ -1904,7 +2003,7 @@ export default async function plugin(bb: BbPluginApi) {
     tools: ["treelanes_reopen", "treelanes_move_card", "treelanes_get_context", "treelanes_set_task", "treelanes_complete_stage", "treelanes_start", "treelanes_catalog", "treelanes_playbooks", "treelanes_deliver", "treelanes_recover"],
     skills: [...PLUGIN_SKILLS],
     instructions:
-      "For Git Worktree delivery, use /delivery. Honor explicit workflow opt-outs. New tasks use treelanes_deliver once; existing workers follow fresh board context. The board owns dispatch and card moves after checked receipts. Keep the Design Gate, saved authority and user stops. Use review for external /code-review and done only after a verified PR merge.",
+      "For Git Worktree delivery, use /delivery. Honor explicit workflow opt-outs. New tasks use treelanes_deliver once per task, also when this worktree's card is Done; a new task while its pull request is still open needs its own worktree. Existing workers follow fresh board context. The board owns dispatch and card moves after checked receipts. Keep the Design Gate, saved authority and user stops. Use review for external /code-review and done only after a verified PR merge. To settle finished threads, run `bb treelanes settle <thread-id ...>`; archive is a different action, so use it only when the user says archive.",
   }));
 
   const cliCommands = [
@@ -1928,6 +2027,8 @@ export default async function plugin(bb: BbPluginApi) {
       { name: "resume", summary: "Resume automatic work for a worktree", usage: "bb treelanes resume [environment-id]" },
       { name: "stages", summary: "List valid stages", usage: "bb treelanes stages" },
       { name: "import", summary: "Copy old workflow-board and worktree-sidebar data once into a new install", usage: "bb treelanes import" },
+      { name: "settle", summary: "Put finished threads in Settled. This archives nothing", usage: "bb treelanes settle <thread-id> [thread-id ...]" },
+      { name: "unsettle", summary: "Take threads out of Settled", usage: "bb treelanes unsettle <thread-id> [thread-id ...]" },
       { name: "list-main", summary: "Show saved and preferred sidebar main threads and group order", usage: "bb treelanes list-main" },
       { name: "main", summary: "Choose a sidebar main thread", usage: "bb treelanes main <project> <environment> <thread>" },
       { name: "titles", summary: "Show automatic title choice, stored names and errors", usage: "bb treelanes titles" },
@@ -2023,6 +2124,15 @@ export default async function plugin(bb: BbPluginApi) {
         );
         if (result.blockedReason) return { exitCode: 2, stderr: `${result.blockedReason}\n` };
         return { exitCode: 0, stdout: `Moved ${result.worktreeName} to ${stageLabel(stageArg)}.\n` };
+      }
+      if (command === "settle" || command === "unsettle") {
+        if (!args.length) return { exitCode: 2, stderr: "Give one or more thread IDs.\n" };
+        const results = [];
+        for (const threadId of args) {
+          try { if (command === "settle") await settleThread(threadId); else await unsettleThread(threadId); results.push({ threadId, ok: true }); }
+          catch (error) { results.push({ threadId, ok: false, error: error instanceof Error ? error.message : String(error) }); }
+        }
+        return { exitCode: results.every(result => result.ok) ? 0 : 1, stdout: `${JSON.stringify(results)}\n` };
       }
       const sidebarResult = await sidebarState.cli(argv);
       if (sidebarResult) return sidebarResult;

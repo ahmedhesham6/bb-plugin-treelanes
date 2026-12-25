@@ -246,7 +246,9 @@ Choice, task revision and stage, and creates no Setup Request.
   evidence and sends the action once to the same thread after the turn ends.
   Only fresh passing evidence completes the stage.
 - **Missing receipt**: a worker turn that ends normally with no receipt can get
-  a bounded continuation in the same thread.
+  a bounded continuation in the same thread. While the worker's own background
+  command runs, the board waits up to 45 minutes, because the harness wakes the
+  worker when that command ends.
 - **Blocker help**: other recorded technical blockers go to the orchestrator for
   diagnosis and child guidance. The orchestrator cannot grant authority or turn
   failed checks into passed checks.
@@ -283,6 +285,19 @@ Design to the original orchestrator. Update the full task in Design, then
 complete Design or use an explicit user Start. The board plans fresh steps in
 the same orchestrator and keeps PR Watch last. The existing pull request stays
 open.
+
+### Next task in the same worktree
+
+When the card is Done, `treelanes_deliver` takes the next task. The worktree
+must be on a new branch: the board refuses the call on the branch of the
+finished pull request, on the base branch, or on no branch. Earlier task
+versions and receipts stay as history, and the old pull request cannot end the
+new task.
+
+If the pull request is merged but the card is still in PR Watch, the same call
+moves the card to Done first. It needs the merged branch to check the merge.
+While the pull request is open, the board refuses a second task and names the
+choices: change the same task, or use another worktree.
 
 ### Pause and health
 
