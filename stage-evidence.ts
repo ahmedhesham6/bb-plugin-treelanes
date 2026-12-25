@@ -53,7 +53,8 @@ export const taskContextSchema = z
     outcome: boundedText,
     scope: boundedList,
     decisions: boundedList,
-    requiredChecks: z.array(checkNameSchema).max(MAX_LIST_ITEMS),
+    requiredChecks: z.array(checkNameSchema).max(MAX_LIST_ITEMS)
+      .describe("Checks that a worker can run before a pull request exists. Leave out CI, bot reviews and /pr-proof: PR Watch owns those, and here they would block Simplify."),
     allowedActions: boundedList,
     kind: z.enum(TASK_KINDS).optional(),
     stepChoices: taskStepChoicesSchema.optional()
@@ -83,7 +84,8 @@ export const completionEvidenceSchema = z
     workspaceDigest: z.string().trim().min(1).max(128),
     checks: z.array(completionCheckSchema).max(MAX_LIST_ITEMS),
     decisionsResolved: z.boolean(),
-    openFindings: boundedList,
+    openFindings: boundedList
+      .describe("Only defects that this step must still fix; any entry blocks the stage. Put follow-ups, accepted risks, unconfirmed facts and 'Not verified' notes in summary, and leave this empty."),
     summary: boundedText,
     nextAction: z.string().trim().min(1).max(1024).optional()
       .describe("Incomplete TDD, Quality or Simplify: a concrete repair within the saved scope and the check to rerun. Omit for human decisions or external dependencies with no local repair."),
@@ -98,6 +100,32 @@ export function onlyNonTaskFailures(requiredChecks: string[], evidence: Completi
     !["passed", "skipped"].includes(check.status) && !check.nonTaskFailure)) return false;
   return requiredChecks.length > 0 && requiredChecks.every(name =>
     evidence.checks.some(check => check.name === name && check.nonTaskFailure && check.status !== "passed"));
+}
+
+const COUNT = String.raw`(?<![\w.])\d+(?:,\d{3})*`;
+const PASS = String.raw`pass(?:ed|ing)?\b`;
+const FAIL = String.raw`fail(?:ed|ing|ures?)?\b`;
+// Between the two counts: punctuation, and counts such as "3 skipped".
+const GAP = String.raw`[\s,;|/#ℹ]+(?:\d+ (?:skipped|todo|pending|flaky|errors?)[\s,;|/]+)*`;
+const TEST_RESULT = new RegExp([`(?<p1>${COUNT})\\s+${PASS}${GAP}(?<f1>${COUNT})\\s+${FAIL}`, `(?<f2>${COUNT})\\s+${FAIL}${GAP}(?<p2>${COUNT})\\s+${PASS}`,
+  `\\b${PASS}:?\\s+(?<p3>${COUNT})${GAP}${FAIL}:?\\s+(?<f3>${COUNT})`].join("|"), "gi");
+const PASS_COUNT = new RegExp(`(${COUNT})\\s+${PASS}`, "gi");
+
+/**
+ * True when the text has a test result with failures, such as "4685 passed, 1 failed", and no clean run of at least as many tests.
+ * A clean run of that size is the same suite after the fix, so a quoted failure from before the fix is fine.
+ */
+export function showsFailedRun(text: string): boolean {
+  const number = (value: string | undefined) => Number((value ?? "0").replaceAll(",", ""));
+  let failedRun = 0, cleanRun = 0;
+  const rest = text.replace(TEST_RESULT, (...match) => {
+    const { p1, p2, p3, f1, f2, f3 } = match.at(-1) as Record<string, string | undefined>;
+    const passed = number(p1 ?? p2 ?? p3), failed = number(f1 ?? f2 ?? f3);
+    if (failed) failedRun = Math.max(failedRun, passed + failed); else cleanRun = Math.max(cleanRun, passed);
+    return "\n";
+  });
+  for (const match of rest.matchAll(PASS_COUNT)) cleanRun = Math.max(cleanRun, number(match[1]));
+  return failedRun > cleanRun;
 }
 
 export const WORKSPACE_CAPTURE_LIMITS = {

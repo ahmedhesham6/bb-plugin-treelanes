@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   captureWorkspace,
   completionEvidenceSchema,
+  showsFailedRun,
   taskContextSchema,
 } from "./stage-evidence";
 
@@ -471,5 +472,17 @@ describe("captureWorkspace", () => {
       await capture;
       vi.useRealTimers();
     }
+  });
+});
+
+describe("showsFailedRun", () => {
+  it.each([
+    ["4685 passed, 1 failed", true], ["4685 passed, 1 failed; same on main", true], ["1 failed, 978 passed", true], ["1 failed\n978 passed", true], ["765 pass, 2 fail", true],
+    ["11 passed; 1 failed; 0 ignored", true], ["# pass 11\n# fail 1", true], ["Tests: 2 failed, 1 skipped, 40 passed, 43 total", true], ["1,204 passed | 12 failed", true],
+    ["12 passed, 0 failed", false], ["tests 4, pass 4, fail 0", false], ["ℹ pass 12\nℹ fail 0", false], ["Before: 1 failed; after: 12 passed", false], ["RED: 1 failed\nGREEN: 12 passed", false],
+    ["RED (1 failed) → GREEN (12 passed)", false], ["First run: 3 passed, 1 failed. After the fix: 4 passed", false], ["82 passed. Before the fix: 4 failed, 78 passed", false], ["New tests: 12 passed. Full suite: 4778 passed, 1 failed", true], ["First run 4 passed, 1 failed. Now 5 passed, 0 failed", false],
+    ["12 passed, covers 3 failure paths", false], ["all 5 failure questions answered", false], ["lint: ok", false],
+  ] as [string, boolean][])("%s", (text, expected) => {
+    expect(showsFailedRun(text)).toBe(expected);
   });
 });

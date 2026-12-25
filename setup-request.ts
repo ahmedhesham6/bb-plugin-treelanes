@@ -118,6 +118,6 @@ export function buildSetupPrompt(input: SetupPromptInput): string {
     `Assignment: ${JSON.stringify({ environmentId: input.environmentId, requestId: input.requestId,
       taskRevision: input.taskRevision, stage: input.stage, activeStepId: input.activeStepId,
       recoveryReason: input.recoveryReason?.slice(0, 2048) ?? null })}`,
-    ...(template.length ? [`Task kind ${input.task!.kind}: copy these template steps in order with the same id, stage and checks, and put their skills in execution.skills. A template execution value comes from the Saved Task's stepChoices or the Settings task map and binds that step's providerId, model and reasoningLevel. You may edit title and instructions and add steps, checks and skills. Template: ${JSON.stringify(template)}`] : []),
+    ...(template.length ? [`Task kind ${input.task!.kind}: first decide which template steps have real work in this task. Put each other step in the plan's skipped list with a reason. A change of a few lines of text, a prompt or a setting, with no code path to break, needs one step that makes and checks the change, and PR Watch; skip the rest. Copy the steps you keep in order with the same id, stage and checks, and put their skills in execution.skills. A template execution value comes from the Saved Task's stepChoices or the Settings task map and binds that step's providerId, model and reasoningLevel. You may edit title and instructions and add steps, checks and skills. Template: ${JSON.stringify(template)}`] : []),
   ].join("\n");
 }

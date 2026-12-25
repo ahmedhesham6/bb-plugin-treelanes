@@ -221,6 +221,7 @@ bb treelanes move <stage> [thread-id] [note] # move a card
 bb treelanes health [project-id]             # stuck starts, blockers, stale evidence
 bb treelanes pause [environment-id]          # stop automatic work for a worktree
 bb treelanes resume [environment-id]
+bb treelanes settle <thread-id ...>         # put finished threads in Settled
 ```
 
 Agents use the delivery commands that [docs/delivery.md](docs/delivery.md)

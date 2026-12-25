@@ -6,11 +6,11 @@ import { createStageContinuation, stageContinuationMigration } from "./stage-con
 const disposals: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const dispose of disposals.splice(0)) await dispose(); });
 function fixture() {
-  const state = { turn: "end-1", stopped: false, queued: false, waiting: false, lost: false, eligible: true };
+  const state = { turn: "end-1", stopped: false, queued: false, waiting: false, lost: false, eligible: true, at: 0 };
   const worker = { ...makeThreadResponse({ id: "child", status: "idle" }), environmentId: "env" };
   const { bb, harness } = createFakePluginHost({ pluginId: "continuation", sdk: { threads: {
     get: async ({ threadId }) => ({ ...worker, id: threadId }),
-    events: { list: async ({ threadId }) => [{ id: state.turn, threadId, type: state.stopped ? "system/thread/interrupted" : "turn/completed",
+    events: { list: async ({ threadId }) => [{ id: state.turn, threadId, createdAt: state.at, type: state.stopped ? "system/thread/interrupted" : "turn/completed",
       data: state.stopped ? { reason: "manual-stop" } : { status: "completed" } }] as ThreadEventRow[] },
     queuedMessages: { list: async () => state.queued ? [{}] as never[] : [] },
     interactions: { list: async () => state.waiting ? [{}] as never[] : [] },
@@ -31,6 +31,11 @@ describe("durable stage continuation", () => {
     const next = createStageContinuation(t.bb, t.db, () => false);
     t.state.turn = "end-3"; await next.resume("child", "env", "quality", "assignment", () => true);
     expect(t.calls()).toHaveLength(2);
+  });
+  it("waits for the worker's background command, but not for one that never ends", async () => {
+    const t = fixture(); const resume = () => t.controller.resume("child", "env", "quality", "assignment", () => true, true);
+    t.state.at = Date.now() - 60_000; await resume(); expect(t.calls()).toHaveLength(0);
+    t.state.at = Date.now() - 60 * 60_000; await resume(); expect(t.calls()).toHaveLength(1);
   });
   it("does not repeat an uncertain send", async () => {
     const t = fixture(); t.state.lost = true; await t.run(); await t.run();

@@ -66,7 +66,7 @@ export function createSetupAutomation(bb: BbPluginApi, db: Db, hooks: {
   function enqueue(env: string, initiatorThreadId: string, request: TaskContext) {
     const run = readRun(env);
     if (run) {
-      if (run.request_json !== JSON.stringify(request)) throw new Error("This worktree already has an automatic delivery request.");
+      if (run.request_json !== JSON.stringify(request)) throw new Error("This worktree already has an automatic delivery request that is not Done. If its pull request is merged but the worktree already left that branch, switch back to it and call treelanes_deliver again: the board marks the card Done only on that branch. If the new work belongs to this task, use treelanes_set_task in Design or treelanes_reopen in PR Watch. If it is a separate task, it needs its own worktree: offer the user a new worktree thread, and do not start it here.");
       return latest(env)!;
     }
     return db.transaction(() => {
@@ -74,6 +74,12 @@ export function createSetupAutomation(bb: BbPluginApi, db: Db, hooks: {
         .run(env, initiatorThreadId, JSON.stringify(request), Date.now());
       return insert(env, "initial", null);
     })();
+  }
+  /** Replaces the finished delivery of a Done card with the next one. */
+  function restart(env: string, initiatorThreadId: string, request: TaskContext) {
+    db.prepare("DELETE FROM worktree_setup_requests WHERE environment_id = ?").run(env);
+    db.prepare("DELETE FROM worktree_delivery_runs WHERE environment_id = ?").run(env);
+    return enqueue(env, initiatorThreadId, request);
   }
   function openDesignGate(env: string) {
     const job = latest(env);
@@ -274,6 +280,6 @@ export function createSetupAutomation(bb: BbPluginApi, db: Db, hooks: {
     await Promise.all(rows.filter(row => !listed || listed.some(thread => thread.environmentId === row.environment_id))
       .map(async row => { try { await tick(row.environment_id, force, listed); } catch (error) { if (!hooks.disposed()) bb.log.error(`Setup recovery for ${row.environment_id}: ${String(error)}`); } }));
   }
-  return { enqueue, reopen: (env: string, reason: string) => insert(env, "reopen", reason), openDesignGate, recover, apply, tick, tickAll, pending, isPlanner, latest, orchestrator, requestedTarget: (env: string) => { const run = readRun(env); return run ? (JSON.parse(run.request_json) as TaskContext).deliveryTarget : undefined; }, enabled: (env: string) => Boolean(readRun(env)),
+  return { enqueue, restart, reopen: (env: string, reason: string) => insert(env, "reopen", reason), openDesignGate, recover, apply, tick, tickAll, pending, isPlanner, latest, orchestrator, requestedTarget: (env: string) => { const run = readRun(env); return run ? (JSON.parse(run.request_json) as TaskContext).deliveryTarget : undefined; }, enabled: (env: string) => Boolean(readRun(env)),
     exhausted: (env: string) => (readRun(env)?.recovery_count ?? 0) >= 2 };
 }

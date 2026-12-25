@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { DELIVERY_SKILL_INSTRUCTION } from "./stage-prompts";
 type Db = ReturnType<BbPluginApi["storage"]["database"]>;
+const BACKGROUND_WAIT_MS = 45 * 60_000;
 export const stageContinuationMigration = `CREATE TABLE worktree_stage_continuations (
   assignment TEXT NOT NULL, thread_id TEXT NOT NULL, turn_id TEXT NOT NULL,
   status TEXT NOT NULL, error TEXT, PRIMARY KEY(thread_id, turn_id)
@@ -12,7 +13,7 @@ export const stageContinuationMigration = `CREATE TABLE worktree_stage_continuat
 export function createStageContinuation(bb: BbPluginApi, db: Db, disposed: () => boolean) {
   const read = (assignment: string) => db.prepare("SELECT status, error FROM worktree_stage_continuations WHERE assignment = ? ORDER BY rowid DESC LIMIT 1")
     .get(assignment) as { status: string; error: string | null } | undefined;
-  async function resume(threadId: string, environmentId: string, stage: string, assignment: string, eligible: () => boolean) {
+  async function resume(threadId: string, environmentId: string, stage: string, assignment: string, eligible: () => boolean, runsCommand = false) {
     if (disposed() || !eligible()) return;
     const worker = await bb.sdk.threads.get({ threadId });
     if (!worker || worker.status !== "idle" || worker.archivedAt || worker.deletedAt || worker.environmentId !== environmentId) return;
@@ -20,6 +21,8 @@ export function createStageContinuation(bb: BbPluginApi, db: Db, disposed: () =>
     const events = await bb.sdk.threads.events.list({ threadId, types: ["turn/completed", "system/thread/interrupted", "client/turn/requested"], order: "desc", limit: "1" });
     const last = events[0];
     if (!last?.id || last.type !== "turn/completed" || last.data.status !== "completed" || disposed() || !eligible()) return;
+    // The harness wakes the worker when its background command ends. A command that never ends, such as a dev server, stops holding this after a while.
+    if (runsCommand && Date.now() - last.createdAt < BACKGROUND_WAIT_MS) return;
     await sendOnce(threadId, last.id, assignment, `${DELIVERY_SKILL_INSTRUCTION}\nContinue this ${stage} step in the same thread; its normal turn ended without a receipt. Read fresh treelanes_get_context, finish the remaining work, and submit actual check evidence. For a blocker or nextAction, read /delivery's references/recovery.md.`, eligible);
   }
 

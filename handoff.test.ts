@@ -16,7 +16,7 @@ async function setup(assigned = true, settings: Record<string, string | boolean>
     environmentWorkspaceDisplayKind: "managed-worktree" as const,
   };
   const threads = [root];
-  const visibility = { hideWorkers: false, failNextSpawnAfterCreate: false, validateParents: false };
+  const visibility = { branch: "feat/test", hideWorkers: false, failNextSpawnAfterCreate: false, validateParents: false };
   const sends: Array<{ threadId: string; mode?: string; model?: string; reasoningLevel?: string }> = [];
   const retries: Array<{ threadId: string; turnRequestId?: string }> = [];
   const failedRequests = new Map<string, string>();
@@ -61,6 +61,10 @@ async function setup(assigned = true, settings: Record<string, string | boolean>
       projects: { list: async () => [{ id: "project", name: "Project" }] },
       plugins: { callRpc: async (args: { pluginId: string; method: string; input?: unknown }) => {
         const { pluginId, method, input } = args;
+        if (method === "workspaceStatus") {
+          const status = await snapshot.sdk.plugins.callRpc(args as never) as { workspace: { branch: object } };
+          return { ...status, workspace: { ...status.workspace, branch: { ...status.workspace.branch, currentBranch: visibility.branch } } };
+        }
         if (pluginId !== "bb--github-pr-status" || method !== "pullRequests") return snapshot.sdk.plugins.callRpc(args as never);
         return Object.fromEntries((input as { keys: string[] }).keys.map(key => [key, pullRequests[key] ?? { outcome: "absent" }]));
       } },
@@ -96,10 +100,10 @@ function featureSteps(t: Awaited<ReturnType<typeof setup>>, deliveryTarget: "pr"
     ...(step.id === "build" ? build : { model: "large", reasoningLevel: "high" }) } }));
 }
 
-async function atPrWatch() {
-  const t = await setup(false);
+async function atPrWatch(settings: Record<string, string | boolean> = {}) {
+  const t = await setup(false, settings);
   await t.harness.behavior.callAgentTool("treelanes_deliver", { stage: "tdd", task: { ...t.task, deliveryTarget: "pr" } }, t.agent);
-  const planner = { ...t.agent, threadId: t.threads[1]!.id };
+  const planner = { ...t.agent, threadId: settings.useInitiatingThread ? t.agent.threadId : t.threads[1]!.id };
   const steps = ["tdd", "quality", "simplify", "pr"].map(stage => ({ id: stage, title: stage, stage,
     instructions: "Complete and check", checks: ["API regression"],
     execution: { providerId: "codex", model: "small", reasoningLevel: "low", skills: [], reason: "Bounded work" } }));
@@ -239,7 +243,129 @@ describe("reopen PR Watch", () => {
   });
 });
 
+describe("next task on a Done card", () => {
+  const merged = { outcome: "available", pullRequest: { state: "merged", headRefName: "feat/test", number: 7, title: "Fix", url: "https://example.com/7" } };
+  const next = (t: Awaited<ReturnType<typeof setup>>) => ({ ...t.task, deliveryTarget: "pr" as const, outcome: "Retry refused mails" });
+  async function atDone(settings?: Record<string, string | boolean>) {
+    const t = await atPrWatch(settings);
+    t.pullRequests.env = merged;
+    await t.harness.behavior.runSchedule("reconcile-worktrees");
+    expect(t.stage()).toBe("done");
+    return t;
+  }
+  it("asks for a new branch while the worktree is still on the merged one", async () => {
+    const t = await atDone();
+    await expect(t.harness.behavior.callAgentTool("treelanes_deliver", { task: next(t) }, t.agent)).rejects.toThrow(/git switch -c/);
+    expect(t.stage()).toBe("done");
+  });
+  it("starts in Design with a fresh plan and keeps the finished task as history", async () => {
+    const t = await atDone();
+    const before = await t.context();
+    t.pullRequests.env = { outcome: "absent" };
+    const result = JSON.parse(await t.harness.behavior.callAgentTool("treelanes_deliver", { task: next(t) }, t.agent) as string);
+    expect(result).toMatchObject({ stage: "design", taskRevision: before.taskRevision + 1 });
+    const ctx = await t.context();
+    expect(ctx).toMatchObject({ stage: "design", ownerThreadId: "root", orchestratorThreadId: "root", activeStep: null, task: { outcome: "Retry refused mails" } });
+    expect(ctx.task.setup).toBeUndefined();
+    expect(ctx.automaticSetup).toMatchObject({ kind: "initial", status: "pending" });
+    expect(t.bb.storage.database().prepare("SELECT * FROM worktree_stage_results").all()).toHaveLength(3);
+    await t.harness.behavior.runSchedule("reconcile-worktrees");
+    expect(t.stage()).toBe("design");
+  });
+  it("ignores the old merged pull request while bb still reports it for the new branch", async () => {
+    const t = await atDone();
+    t.visibility.branch = "feat/next";
+    await t.harness.behavior.callAgentTool("treelanes_deliver", { task: next(t) }, t.agent);
+    expect(t.stage()).toBe("design");
+    await expect(t.harness.behavior.callAgentTool("treelanes_move_card", { stage: "done" }, t.agent)).rejects.toThrow(/finished task/);
+    expect(t.stage()).toBe("design");
+  });
+  /** A Done card on a new branch, with the old pull request gone from bb. */
+  async function onNewBranch(settings?: Record<string, string | boolean>) {
+    const t = await atDone(settings);
+    t.pullRequests.env = { outcome: "absent" };
+    t.visibility.branch = "feat/next";
+    return t;
+  }
+  const rows = (t: Awaited<ReturnType<typeof setup>>, query: string) => t.bb.storage.database().prepare(query).all() as Record<string, string>[];
+  async function planNext(t: Awaited<ReturnType<typeof atDone>>) {
+    const threadId = rows(t, "SELECT thread_id FROM worktree_setup_requests")[0]!.thread_id!;
+    await t.harness.behavior.callAgentTool("treelanes_apply_setup", { setup: { summary: "Next", steps: t.steps.map(step => ({ ...step, id: `next-${step.id}` })) } }, { ...t.agent, threadId });
+    await t.harness.behavior.runSchedule("reconcile-worktrees");
+  }
+  it("finishes a merged card at once and then asks for a new branch", async () => {
+    const t = await atPrWatch();
+    t.pullRequests.env = merged;
+    await expect(t.harness.behavior.callAgentTool("treelanes_deliver", { task: next(t) }, t.agent)).rejects.toThrow(/finished pull request.*git switch -c/);
+    expect(t.stage()).toBe("done");
+    t.visibility.branch = "feat/next";
+    await t.harness.behavior.callAgentTool("treelanes_deliver", { task: next(t) }, t.agent);
+    expect(t.stage()).toBe("design");
+  });
+  it("tells the agent to go back to the merged branch when it left before the card was Done", async () => {
+    const t = await atPrWatch();
+    t.visibility.branch = "feat/next";
+    await expect(t.harness.behavior.callAgentTool("treelanes_deliver", { task: next(t) }, t.agent)).rejects.toThrow(/already left that branch, switch back/);
+    expect(t.stage()).toBe("pr");
+  });
+  it.each([[null, /on no branch/], ["main", /on the base branch/]])("refuses to start on branch %s", async (branch, message) => {
+    const t = await onNewBranch();
+    t.visibility.branch = branch as string;
+    await expect(t.harness.behavior.callAgentTool("treelanes_deliver", { task: next(t) }, t.agent)).rejects.toThrow(message);
+    expect(t.stage()).toBe("done");
+  });
+  it("refuses a step choice that the task's steps do not have, and a paused card", async () => {
+    const t = await onNewBranch();
+    const choice = { providerId: "codex", model: "small", reasoningLevel: "low" };
+    await expect(t.harness.behavior.callAgentTool("treelanes_deliver", { task: { ...next(t), kind: "feature", stepChoices: { "no-such-step": choice } } }, t.agent)).rejects.toThrow(/no-such-step/);
+    t.bb.storage.database().prepare("INSERT INTO worktree_controls VALUES ('env', 1)").run();
+    await expect(t.harness.behavior.callAgentTool("treelanes_deliver", { task: next(t) }, t.agent)).rejects.toThrow(/paused/);
+    expect(t.stage()).toBe("done");
+  });
+  it("starts a new worker when a live worker of the finished task delivers the next one, and names no old worker", async () => {
+    const t = await onNewBranch({ useInitiatingThread: true });
+    const old = rows(t, "SELECT thread_id FROM worktree_stage_thread_launches WHERE stage = 'tdd' AND status = 'started'")[0]!.thread_id!;
+    const finished = rows(t, "SELECT thread_id FROM worktree_stage_results").map(row => row.thread_id!).filter(id => id !== old);
+    t.threads.find(thread => thread.id === old)!.status = "active";
+    await t.harness.behavior.callAgentTool("treelanes_deliver", { stage: "tdd", task: next(t) }, { ...t.agent, threadId: old });
+    const spawned = t.requests.length;
+    await planNext(t);
+    expect(t.requests).toHaveLength(spawned + 1);
+    expect(rows(t, "SELECT owner_thread_id FROM worktree_cards")[0]!.owner_thread_id).toBe(t.threads.at(-1)!.id);
+    for (const id of finished) expect(t.requests.at(-1)!.prompt).not.toContain(id);
+  });
+  it("keeps the old pull request from ending the next task when the first task had no saved setup", async () => {
+    const t = await setup(true);
+    t.pullRequests.env = merged;
+    await t.harness.behavior.callAgentTool("treelanes_move_card", { stage: "done" }, t.agent);
+    await expect(t.harness.behavior.callAgentTool("treelanes_deliver", { stage: "tdd", task: next(t as never) }, t.agent)).rejects.toThrow(/git switch -c/);
+    t.visibility.branch = "feat/next";
+    await t.harness.behavior.callAgentTool("treelanes_deliver", { stage: "tdd", task: next(t as never) }, t.agent);
+    expect(t.stage()).toBe("tdd");
+    await expect(t.harness.behavior.callAgentTool("treelanes_move_card", { stage: "done" }, t.agent)).rejects.toThrow(/finished task|receipt/);
+    await t.harness.behavior.runSchedule("reconcile-worktrees");
+    expect(t.stage()).toBe("tdd");
+  });
+  it("keeps the card of an open pull request", async () => {
+    const t = await atPrWatch();
+    await expect(t.harness.behavior.callAgentTool("treelanes_deliver", { task: next(t) }, t.agent)).rejects.toThrow(/own worktree/);
+    expect(t.stage()).toBe("pr");
+  });
+});
+
 describe("saved stage evidence", () => {
+  it("refuses a passed task check whose evidence shows a failed run", async () => {
+    const t = await setup();
+    const receipt = await t.receipt();
+    await expect(t.submit({ ...receipt, checks: [{ ...receipt.checks[0]!, evidence: "npm test: 4685 passed, 1 failed" }] })).rejects.toThrow(/shows a failed run/);
+    await expect(t.submit({ ...receipt, checks: [{ ...receipt.checks[0]!, evidence: "Before the fix: 1 failed.\nnpm test: 4686 passed, 0 failed" }] })).resolves.toContain('"recorded":true');
+  });
+  it("refuses a check that is both passed and a non-task failure", async () => {
+    const t = await setup();
+    const receipt = await t.receipt();
+    await expect(t.submit({ ...receipt, checks: [{ ...receipt.checks[0]!, nonTaskFailure: { kind: "environment", diagnosis: "No database here" } }] })).rejects.toThrow(/cannot have both/);
+  });
+
   it("does not let a non-task failure classification excuse an unresolved task finding", async () => {
     const t = await setup();
     await t.harness.behavior.callAgentTool("treelanes_set_task", { ...t.task, deliveryTarget: "pr" }, t.agent);

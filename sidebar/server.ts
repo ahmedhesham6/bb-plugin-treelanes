@@ -278,6 +278,12 @@ export function sidebar(bb: BbPluginApi, db: Db, deps: {
     bb.realtime.publish(LIFECYCLE_CHANNEL, { threadId });
     return { ok: true };
   }
+  /** Clears a settle and keeps a snooze. False when the thread is not settled. */
+  function settledOnly(threadId: string): boolean {
+    if (!db.prepare("SELECT 1 FROM thread_lifecycle WHERE thread_id = ? AND settled_at IS NOT NULL").get(threadId)) return false;
+    clear(threadId);
+    return true;
+  }
   bb.rpc.register(sidebarRpcContract, {
     ...groups,
     async listTitles({ threadIds }) {
@@ -324,5 +330,5 @@ export function sidebar(bb: BbPluginApi, db: Db, deps: {
     db.prepare(`DELETE FROM thread_order WHERE thread_id = ?`).run(thread.id);
     bb.realtime.publish(ORDER_CHANNEL, { threadId: thread.id });
   });
-  return { lifecycle: readAll, settle, cli, titles };
+  return { lifecycle: readAll, settle, unsettle: settledOnly, cli, titles };
 }

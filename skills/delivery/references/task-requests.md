@@ -2,17 +2,25 @@
 
 ## New automatic task
 
-Read the request and repository rules. Register this thread as the task orchestrator: submit `treelanes_deliver` or `bb treelanes deliver '<JSON>'` once:
+Read the request and repository rules. Then look for work that already exists: `git fetch origin`, `gh pr list --state open`, and `gh pr list --state merged --limit 20`. Compare titles, branches and files with the request. When a pull request covers part of it, tell the user its number, its author and what it leaves open before you plan, and ask whether to build on it.
+
+Register this thread as the task orchestrator: submit `treelanes_deliver` or `bb treelanes deliver '<JSON>'` once:
 
 ```json
 {"stage":"design","task":{"outcome":"...","scope":[],"decisions":[],"constraints":[],"testInterfaces":[],"decisionInputs":[],"confirmations":[],"requiredChecks":[],"allowedActions":[]}}
 ```
 
-Fill the arrays from the accepted request and exact repository checks. The board saves the task and waits in Design. This thread handles design with `/grilling` and stays as orchestrator; do not create an orchestrator child. Keep implementation checks in `requiredChecks` and design checks in `stageChecks.design`. After a checked Design or Grilling completion, the board sends the setup assignment to this same thread. If the user explicitly asks to start, call `treelanes_start` once or use `bb treelanes start`; never infer this instruction. A user move from Design to TDD also starts setup. Then follow the orchestration reference and let the board dispatch implementation children.
+Fill the arrays from the accepted request and exact repository checks. The board saves the task and waits in Design. This thread handles design with `/grilling` and stays as orchestrator; do not create an orchestrator child. Keep implementation checks in `requiredChecks` and design checks in `stageChecks.design`. Leave out checks that need a pull request, such as CI, bot reviews and `/pr-proof`: PR Watch owns them, and in `requiredChecks` they block Simplify. After a checked Design or Grilling completion, the board sends the setup assignment to this same thread. If the user explicitly asks to start, call `treelanes_start` once or use `bb treelanes start`; never infer this instruction. A user move from Design to TDD also starts setup. Then follow the orchestration reference and let the board dispatch implementation children.
 
 Delivery defaults to `deliveryTarget: "pr"`. Use `"local"` only for an explicit task restriction against a PR, and record its source. Neither target permits merge or deployment without authority.
 
 Retry with the same complete payload and array order. The board returns the existing request. A changed payload needs a task update; repeated `deliver` calls do not revise it or move its stage. Inspect an error and board health before retrying. Missing board state is not a reason to install or enable a plugin.
+
+## Next task in the same Git Worktree
+
+- **Card is Done:** the worktree can take the next task. Run `git fetch origin && git switch -c <new-branch> origin/<base>`, then call `treelanes_deliver` with the new task. The finished task stays as history. Do not use `treelanes_set_task` or `treelanes_move_card` for this.
+- **Pull request is merged but the card is not Done yet:** stay on the merged branch and call `treelanes_deliver` with the new task. The board moves the card to Done and tells you to create the branch.
+- **Pull request is not merged:** the new task needs its own worktree, or it would mix with the open pull request. Offer the user a new worktree thread. If the work changes the open task itself, use Reopen below.
 
 ## Saved task update
 

@@ -1284,6 +1284,13 @@ describe("Board backend", () => {
       await expect(harness.behavior.callRpc("settleThread", { threadId: "child" })).resolves.toEqual({ ok: true });
       const board = await harness.behavior.callRpc("getBoard", { projectId: "project-one" }) as { cards: Array<{ threads: Array<{ id: string; canSettle: boolean }> }> };
       expect(board.cards[0]?.threads.map(({ id, canSettle }) => ({ id, canSettle }))).toEqual([{ id: "root", canSettle: true }]);
+      expect((await harness.behavior.runCli(["unsettle", "child"])).exitCode).toBe(0);
+      const again = await harness.behavior.runCli(["unsettle", "child", "missing"]);
+      expect(again.exitCode).toBe(1);
+      expect(JSON.parse(again.stdout!)).toMatchObject([{ threadId: "child", ok: false, error: "This thread is not settled." }, { threadId: "missing", ok: false }]);
+      const settled = await harness.behavior.runCli(["settle", "child", "missing"]);
+      expect(settled.exitCode).toBe(1);
+      expect(JSON.parse(settled.stdout!)).toMatchObject([{ threadId: "child", ok: true }, { threadId: "missing", ok: false }]);
       await harness.behavior.callRpc("settleThread", { threadId: "root" });
       expect(await harness.behavior.callRpc("getBoard", { projectId: "project-one" })).toMatchObject({ cards: [] });
       expect(harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);

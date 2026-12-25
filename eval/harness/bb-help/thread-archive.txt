@@ -1,0 +1,11 @@
+Usage: bb thread archive [options] [id]
+
+Archive a thread
+
+Options:
+  --self      Target the current thread (from BB_THREAD_ID)
+  --json      Print machine-readable JSON output
+  -h, --help  display help for command
+
+JSON (--json): {ok, threadId, alreadyArchived, archivedAt, archivedThreadIds}    (archivedThreadIds lists only threads this call archived)
+Errors with --json: {"ok": false, "error": {code, message, hint?}} on stdout. Run `bb guide json` for every shape.

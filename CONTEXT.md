@@ -13,7 +13,8 @@ _Avoid_: core thread, root card
 
 **Child Row**: Another thread in the same Git Worktree, shown below its Main Thread. This display does not change the thread's actual parent.
 
-**Settled Thread**: A thread the user placed in Settled, with no newer attention or live work. Treelanes stores this state. Settled Threads do not appear on the board.
+**Settled Thread**: A thread the user placed in Settled, with no newer attention or live work. Treelanes stores this state. Settled Threads do not appear on the board. An agent settles threads with `bb treelanes settle <thread-id ...>`.
+_Avoid_: archive, which is a bb action that hides the thread everywhere
 
 **Snoozed Thread**: A thread the user postponed until a wake time, with no newer attention or live work.
 
@@ -63,6 +64,9 @@ _Avoid_: GitHub Actions artifact
 **Plan Recovery**: At most two new Setup Requests for explicit changes to the plan after technical failures in an Automatic Delivery. A failed turn alone does not start Plan Recovery. Each keeps the saved scope, actions, common checks, completed steps, and active checks.
 
 **Reopen**: A user-requested return from PR Watch to Design for changed work. The same task keeps its original orchestrator and prior versions and receipts. The active setup clears; a new setup request waits for Design completion or explicit Start. Fresh steps require fresh checks.
+
+**Next Task**: A new Saved Task on a Worktree Card that is Done. It needs a new branch from the current base and starts with `treelanes_deliver`. Earlier task versions and receipts stay as history. A new task while the card is not Done needs its own Git Worktree.
+_Avoid_: reopen, which changes the same task
 
 **Blocked Attempt**: A current failed or incomplete result saved from the Stage Owner. It retains the exact check statuses and evidence without completing the stage. The card and health show the blocker. Automatic recovery stops until fresh passing evidence clears it or the owner requests a concrete in-scope recovery action.
 
