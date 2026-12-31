@@ -15,17 +15,19 @@ import {
   SelectValue,
 } from "./components/Select";
 import { useSelectionAnchor } from "./useSelectionAnchor";
-import { ThreadCard } from "./ThreadCard";
+import { ThreadCard, rowIndent } from "./ThreadCard";
 import { useLifecycle } from "./useLifecycle";
 import { useThreadOrder } from "./useThreadOrder";
 import { useGroups } from "./useGroups";
 import { useDragAutoScroll } from "./useDragAutoScroll";
 import {
   buildGroups,
+  buildTrees,
   groupAttentionItems,
   moveRelative,
-  worktreeKey,
-  type ThreadGroup,
+  subtree,
+  type ThreadNode,
+  type ThreadTree,
 } from "./groups";
 import {
   sortByManualOrder,
@@ -50,11 +52,8 @@ export function ThreadInbox({
     group: string | null;
   }>({ selection: null, group: null });
   const [openShelves, setOpenShelves] = useState<Record<string, boolean>>({});
-  const [drag, setDrag] = useState<{
-    threadId: string;
-    groupId: string;
-    main: boolean;
-  } | null>(null);
+  const [openBranches, setOpenBranches] = useState<Record<string, boolean>>({});
+  const [dragged, setDragged] = useState<string | null>(null);
   const [drop, setDrop] = useState<{
     id: string;
     placement: DropPlacement;
@@ -76,23 +75,6 @@ export function ThreadInbox({
       ),
     [threads, saved.mains, saved.preferred, order.order, lifecycle],
   );
-  const active = threads.find((t) => t.id === activeThreadId);
-  const selectedGroup = active ? worktreeKey(active) : null;
-  // Selection always wins over an older manual expansion, including external navigation.
-  const expanded =
-    expansion.selection === activeThreadId ? expansion.group : selectedGroup;
-  const anchorSelection = useSelectionAnchor(scroll.containerRef, expanded);
-  useEffect(() => {
-    setExpansion({ selection: activeThreadId, group: selectedGroup });
-  }, [activeThreadId, selectedGroup]);
-  const previousSelection = useRef(activeThreadId);
-  useEffect(() => {
-    if (previousSelection.current !== activeThreadId) {
-      if (active && scope !== "all" && scope !== active.projectId)
-        setScope(active.projectId);
-      previousSelection.current = activeThreadId;
-    }
-  }, [activeThreadId, active, scope]);
   const saving = useRef(new Set<string>());
   useEffect(() => {
     if (saved.status !== "ready") return;
@@ -121,11 +103,39 @@ export function ThreadInbox({
       (a, b) => Number(b.pinned) - Number(a.pinned),
     );
   }, [groups, saved.order, order.order]);
-  const visible = sorted.filter(
-    (g) =>
-      (scope === "all" || g.main.projectId === scope) &&
+  const trees = useMemo(() => buildTrees(sorted), [sorted]);
+  const active = threads.find((t) => t.id === activeThreadId);
+  // The tree that a selected thread opens. A thread with nothing below it opens none.
+  const selectedGroup =
+    (active &&
+      trees.find(
+        (tree) =>
+          (tree.group.worktree || tree.threads.length > 0) &&
+          subtree(tree).some((node) => node.thread.id === active.id),
+      )?.group.id) ??
+    null;
+  // Selection always wins over an older manual expansion, including external navigation.
+  const expanded =
+    expansion.selection === activeThreadId ? expansion.group : selectedGroup;
+  const anchorSelection = useSelectionAnchor(scroll.containerRef, expanded);
+  useEffect(() => {
+    setExpansion({ selection: activeThreadId, group: selectedGroup });
+    // A closed branch must not hide a new selection.
+    setOpenBranches((s) => Object.fromEntries(Object.entries(s).filter(([, open]) => open)));
+  }, [activeThreadId, selectedGroup]);
+  const previousSelection = useRef(activeThreadId);
+  useEffect(() => {
+    if (previousSelection.current !== activeThreadId) {
+      if (active && scope !== "all" && scope !== active.projectId)
+        setScope(active.projectId);
+      previousSelection.current = activeThreadId;
+    }
+  }, [activeThreadId, active, scope]);
+  const visible = trees.filter(
+    (tree) =>
+      (scope === "all" || tree.thread.projectId === scope) &&
       (!searchQuery.trim() ||
-        g.members.some((t) =>
+        [tree.thread, ...tree.threads].some((t) =>
           threadDisplayTitle(t)
             .toLowerCase()
             .includes(searchQuery.toLowerCase()),
@@ -134,61 +144,68 @@ export function ThreadInbox({
   const projectNames = new Map(projects.map((p) => [p.id, p.name]));
   const toggle = (key: string) =>
     setOpenShelves((s) => ({ ...s, [key]: !s[key] }));
-  const peers = (
-    group: ThreadGroup,
-    thread: PluginSidebarThread,
-    isMain: boolean,
-  ) =>
-    isMain
-      ? sorted
-          .filter(
-            (g) =>
-              g.pinned === group.pinned &&
-              g.shelf === group.shelf &&
-              (group.worktree ||
-                (!g.worktree &&
-                  g.main.parentThreadId === thread.parentThreadId)),
-          )
-          .map((g) => g.id)
-      : group.members
-          .filter(
-            (t) => t.id !== group.main.id && t.isPinned === thread.isPinned,
-          )
-          .map((t) => t.id);
-  const move = (
-    group: ThreadGroup,
-    thread: PluginSidebarThread,
-    isMain: boolean,
-    target: string,
-    after: boolean,
-  ) => {
-    const next = moveRelative(
-      peers(group, thread, isMain),
-      isMain ? group.id : thread.id,
-      target,
-      after,
-    );
+  const nodes = new Map<string, ThreadNode>();
+  const parents = new Map<string, ThreadNode>();
+  for (const node of trees.flatMap(subtree)) {
+    nodes.set(node.thread.id, node);
+    for (const child of node.children) parents.set(child.thread.id, node);
+  }
+  const treeOf = new Map(trees.map((tree) => [tree.thread.id, tree]));
+  const rowKey = (node: ThreadNode) =>
+    treeOf.has(node.thread.id) ? node.group.id : node.thread.id;
+  /** The rows that a row can change places with. */
+  const peers = (node: ThreadNode) => {
+    const tree = treeOf.get(node.thread.id);
+    if (tree)
+      return trees
+        .filter(
+          (other) =>
+            other.group.pinned === tree.group.pinned &&
+            other.shelf === tree.shelf &&
+            (tree.group.worktree ||
+              (!other.group.worktree &&
+                other.thread.parentThreadId === tree.thread.parentThreadId)),
+        )
+        .map(rowKey);
+    return parents
+      .get(node.thread.id)!
+      .children.filter(
+        (other) =>
+          other.group === node.group &&
+          other.thread.isPinned === node.thread.isPinned,
+      )
+      .map(rowKey);
+  };
+  const move = (node: ThreadNode, target: string, after: boolean) => {
+    const next = moveRelative(peers(node), rowKey(node), target, after);
     if (!next) return;
-    if (isMain) void saved.saveOrder(next);
+    if (treeOf.has(node.thread.id)) void saved.saveOrder(next);
     else order.save(next);
+    const beside =
+      trees.find((tree) => tree.group.id === target) ?? nodes.get(target)!;
     setAnnouncement(
-      `${threadDisplayTitle(thread)} moved ${after ? "after" : "before"} ${isMain ? threadDisplayTitle(groups.find((g) => g.id === target)!.main) : threadDisplayTitle(threads.find((t) => t.id === target)!)}.`,
+      `${threadDisplayTitle(node.thread)} moved ${after ? "after" : "before"} ${threadDisplayTitle(beside.thread)}.`,
     );
   };
-  const row = (
-    group: ThreadGroup,
-    thread: PluginSidebarThread,
-    isMain: boolean,
-  ) => {
+  const holdsSelection = (node: ThreadNode) =>
+    subtree(node).some((n) => n.thread.id === activeThreadId);
+  const row = (node: ThreadNode, tree: ThreadTree, depth: number) => {
+    const { thread, group } = node;
     const shelf = lifecycle.shelfFor(thread);
-    const rowKey = isMain ? group.id : thread.id;
+    const key = rowKey(node);
+    const ownsWorktree = group.worktree && group.main.id === thread.id;
+    const open =
+      depth === 0
+        ? expanded === group.id
+        : (openBranches[thread.id] ?? holdsSelection(node));
+    const below = subtree(node).slice(1);
     return (
       <ThreadCard
         key={thread.id}
         thread={thread}
         projectName={projectNames.get(thread.projectId) ?? null}
         isActive={activeThreadId === thread.id}
-        compact={!isMain}
+        depth={depth}
         canRegenerateTitle={!boardWorkers.has(thread.id)}
         now={now}
         canPark={lifecycle.canPark(thread)}
@@ -201,74 +218,70 @@ export function ThreadInbox({
         }
         onNavigate={onNavigate}
         onSelect={() => {
-          anchorSelection(thread.id, group.worktree ? group.id : null);
-          setExpansion({
-            selection: thread.id,
-            group: group.worktree ? group.id : null,
-          });
+          const id =
+            tree.group.worktree || tree.threads.length > 0
+              ? tree.group.id
+              : null;
+          anchorSelection(thread.id, id);
+          setExpansion({ selection: thread.id, group: id });
         }}
-        onSettle={() => lifecycle.settle(thread.id, isMain && group.worktree)}
+        onSettle={() => lifecycle.settle(thread.id, ownsWorktree)}
         onSnooze={(until) => lifecycle.snooze(thread.id, until)}
         onMakeMain={
           group.worktree &&
-          !isMain &&
+          !ownsWorktree &&
           !group.members.some((t) => t.id === thread.parentThreadId)
             ? () => void saved.saveMain(group, thread.id)
             : undefined
         }
         group={
-          isMain && group.worktree
+          ownsWorktree || below.length > 0
             ? {
-                count: group.members.length,
-                canSettle:
-                  group.shelf !== "settled" &&
-                  group.members.every(lifecycle.canPark),
-                expanded: expanded === group.id,
+                count: below.length + 1,
+                settlesAll: ownsWorktree && group.members.length > 1,
+                canSettle: ownsWorktree
+                  ? group.shelf !== "settled" &&
+                    group.members.every(lifecycle.canPark)
+                  : shelf === "active" && lifecycle.canPark(thread),
+                expanded: open,
                 toggle: () => {
-                  anchorSelection(
-                    thread.id,
-                    expanded === group.id ? null : group.id,
-                  );
+                  if (depth > 0) {
+                    setOpenBranches((s) => ({ ...s, [thread.id]: !open }));
+                    return;
+                  }
+                  anchorSelection(thread.id, open ? null : group.id);
                   setExpansion({
                     selection: activeThreadId,
-                    group: expanded === group.id ? null : group.id,
+                    group: open ? null : group.id,
                   });
                 },
-                summary: groupAttentionItems(group.members),
+                summary: groupAttentionItems([
+                  thread,
+                  ...below.map((n) => n.thread),
+                ]),
                 selectedChild:
-                  active &&
-                  active.id !== thread.id &&
-                  group.members.some((t) => t.id === active.id)
+                  active && below.some((n) => n.thread.id === active.id)
                     ? threadDisplayTitle(active)
                     : null,
               }
             : undefined
         }
-        isDragging={drag?.threadId === thread.id}
-        dropPlacement={drop?.id === rowKey ? drop.placement : null}
+        isDragging={dragged === thread.id}
+        dropPlacement={drop?.id === key ? drop.placement : null}
         onDragStart={(event) => {
           scroll.start();
-          setDrag({ threadId: thread.id, groupId: group.id, main: isMain });
+          setDragged(thread.id);
           event.dataTransfer.effectAllowed = "move";
           event.dataTransfer.setData("text/plain", thread.id);
         }}
         onDragOver={(event) => {
-          if (
-            !drag ||
-            drag.main !== isMain ||
-            (!isMain && drag.groupId !== group.id)
-          )
-            return;
-          const sourceGroup = groups.find((g) => g.id === drag.groupId)!;
-          const source = sourceGroup.members.find(
-            (t) => t.id === drag.threadId,
-          )!;
-          if (!peers(sourceGroup, source, isMain).includes(rowKey)) return;
+          const source = dragged ? nodes.get(dragged) : undefined;
+          if (!source || !peers(source).includes(key)) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = "move";
           const rect = event.currentTarget.getBoundingClientRect();
           setDrop({
-            id: rowKey,
+            id: key,
             placement:
               event.clientY < rect.top + rect.height / 2 ? "before" : "after",
           });
@@ -276,57 +289,58 @@ export function ThreadInbox({
         onDrop={(event) => {
           event.preventDefault();
           scroll.stop();
-          if (drag && drop?.id === rowKey) {
-            const sourceGroup = groups.find((g) => g.id === drag.groupId)!;
-            const source = sourceGroup.members.find(
-              (t) => t.id === drag.threadId,
-            )!;
-            move(
-              sourceGroup,
-              source,
-              drag.main,
-              rowKey,
-              drop.placement === "after",
-            );
-          }
-          setDrag(null);
+          const source = dragged ? nodes.get(dragged) : undefined;
+          if (source && drop?.id === key)
+            move(source, key, drop.placement === "after");
+          setDragged(null);
           setDrop(null);
         }}
         onDragEnd={() => {
           scroll.stop();
-          setDrag(null);
+          setDragged(null);
           setDrop(null);
         }}
         onMove={(direction) => {
-          const ids = peers(group, thread, isMain);
-          const target = ids[ids.indexOf(rowKey) + direction];
-          if (target) move(group, thread, isMain, target, direction > 0);
+          const ids = peers(node);
+          const target = ids[ids.indexOf(key) + direction];
+          if (target) move(node, target, direction > 0);
         }}
       />
     );
   };
-  const groupRows = (group: ThreadGroup) => {
-    const children = group.members.filter((t) => t.id !== group.main.id);
+  const nodeShelf = (node: ThreadNode): ThreadShelf => {
+    const shelves = new Set(
+      subtree(node).map(({ thread }) =>
+        thread.id === activeThreadId ? "active" : lifecycle.shelfFor(thread),
+      ),
+    );
+    return (["active", "snoozed", "settled"] as const).find((shelf) =>
+      shelves.has(shelf),
+    )!;
+  };
+  const treeRows = (node: ThreadNode, tree: ThreadTree, depth = 0) => {
+    const open =
+      depth === 0
+        ? expanded === node.group.id
+        : (openBranches[node.thread.id] ?? holdsSelection(node));
+    const onShelf = (shelf: ThreadShelf) =>
+      node.children.filter((child) => nodeShelf(child) === shelf);
     return (
-      <Fragment key={group.id}>
-        {row(group, group.main, true)}
-        {expanded === group.id && (
+      <Fragment key={node.thread.id}>
+        {row(node, tree, depth)}
+        {open && (
           <>
-            {children
-              .filter(
-                (t) =>
-                  lifecycle.shelfFor(t) === "active" || t.id === activeThreadId,
-              )
-              .map((t) => row(group, t, false))}
+            {onShelf("active").map((child) => treeRows(child, tree, depth + 1))}
             {(["snoozed", "settled"] as const).map((shelf) => {
-              const parked = children.filter(
-                (t) =>
-                  lifecycle.shelfFor(t) === shelf && t.id !== activeThreadId,
-              );
-              const key = group.id + shelf;
+              const parked = onShelf(shelf);
+              const key = node.thread.id + shelf;
               return (
                 parked.length > 0 && (
-                  <li key={key} className="ml-7 list-none">
+                  <li
+                    key={key}
+                    className="list-none"
+                    style={{ marginLeft: rowIndent(depth + 1) }}
+                  >
                     <ShelfButton
                       label={shelf === "snoozed" ? "Snoozed" : "Settled"}
                       count={parked.length}
@@ -334,7 +348,9 @@ export function ThreadInbox({
                       toggle={() => toggle(key)}
                     />
                     {openShelves[key] && (
-                      <ul>{parked.map((t) => row(group, t, false))}</ul>
+                      <ul style={{ marginLeft: `-${rowIndent(depth + 1)}` }}>
+                        {parked.map((child) => treeRows(child, tree, depth + 1))}
+                      </ul>
                     )}
                   </li>
                 )
@@ -421,7 +437,7 @@ export function ThreadInbox({
           <>
             {[true, false].map((pinned) => {
               const gs = shelfGroups("active").filter(
-                (g) => g.pinned === pinned,
+                (tree) => tree.group.pinned === pinned,
               );
               return (
                 gs.length > 0 && (
@@ -434,7 +450,7 @@ export function ThreadInbox({
                         Pinned
                       </p>
                     )}
-                    <ul>{gs.map(groupRows)}</ul>
+                    <ul>{gs.map((tree) => treeRows(tree, tree))}</ul>
                   </section>
                 )
               );
@@ -442,7 +458,7 @@ export function ThreadInbox({
             {(["snoozed", "settled"] as const).map((shelf) => {
               const gs = shelfGroups(shelf);
               const selected = gs.some((g) =>
-                g.members.some((t) => t.id === activeThreadId),
+                holdsSelection(g),
               );
               const open = !!openShelves[shelf] || selected;
               return (
@@ -457,7 +473,7 @@ export function ThreadInbox({
                       open={open}
                       toggle={() => toggle(shelf)}
                     />
-                    {open && <ul>{gs.map(groupRows)}</ul>}
+                    {open && <ul>{gs.map((tree) => treeRows(tree, tree))}</ul>}
                   </section>
                 )
               );

@@ -180,9 +180,13 @@ Members share the card's worktree and its files. The rules are in
 
 <img src="docs/images/sidebar.png" alt="The Treelanes sidebar with one main thread per worktree and a child thread below its main thread" width="320">
 
-One main thread per Git worktree. Select a main thread to show its children.
-Select another worktree to collapse the previous group. Selecting a child keeps
-its group open. A Worktree Card has three lines, as in T3 Code: the project
+One main thread per Git worktree, and all threads that come from it in one tree
+below it: a team below its lead, a lead below the main thread, and a worktree
+that a thread started below that thread. A row with threads below it has a
+number and an arrow that fold them, and its status then covers them all. Pin a
+worktree to keep it as a row of its own. Select a main thread to show its
+children. Select another main thread to collapse the previous group. Selecting a
+child keeps its group open. A Worktree Card has three lines, as in T3 Code: the project
 and the age or the most urgent status (Input, Failed, Working, then Done,
 with a count when more than one thread shares it); the title; and the
 agent, branch, PR badge and thread count. The sidebar reveals hidden agent children in the

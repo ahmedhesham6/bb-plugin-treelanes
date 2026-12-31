@@ -503,3 +503,46 @@ it("keeps a Child Row's menu button shown while its menu is open", async () => {
     expect(button.parentElement!.classList.contains("opacity-0")).toBe(true),
   );
 });
+
+it("folds a team below its lead, opens it on selection, and nests a worktree that a thread started", async () => {
+  const team = [
+    fixture("main", "one"),
+    fixture("lead", "one", { parentThreadId: "main" }),
+    fixture("parser", "one", { parentThreadId: "lead", hasPendingInteraction: true }),
+    fixture("side", "two", { parentThreadId: "main" }),
+    fixture("side-child", "two", { parentThreadId: "side" }),
+  ];
+  const open = (activeThreadId: string) => ({
+    ...props,
+    activeThreadId,
+  });
+  const view = renderSlot(slot, open("main"), {
+    sidebarThreads: { status: "ready", threads: team, projects: [project("project", "Project")] },
+    rpc: {
+      listGroups: () => ({ mains: [], preferred: [], order: [] }),
+      listOrder: () => ({ rows: [] }),
+      listLifecycle: () => ({ rows: [] }),
+      saveMain: () => ({ ok: true }),
+      settle: () => ({ ok: true }),
+    },
+  });
+  const shown = () => screen.getAllByRole("link").map((link) => link.getAttribute("aria-label")).filter((name) => team.some((t) => t.id === name));
+  await screen.findByRole("link", { name: "lead" });
+  expect(shown()).toEqual(["main", "lead", "side"]);
+  // The folded row says what is below it.
+  const lead = screen.getByRole("link", { name: "lead" }).closest("li")!;
+  expect(within(lead).getByText("Input")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Expand lead" }));
+  expect(shown()).toEqual(["main", "lead", "parser", "side"]);
+  fireEvent.click(screen.getByRole("button", { name: "Collapse lead" }));
+  expect(shown()).toEqual(["main", "lead", "side"]);
+  const Component = slot.component;
+  view.rerender(<Component {...open("parser")} />);
+  await waitFor(() => expect(shown()).toEqual(["main", "lead", "parser", "side"]));
+  view.rerender(<Component {...open("side-child")} />);
+  await waitFor(() => expect(shown()).toEqual(["main", "lead", "side", "side-child"]));
+  // A nested worktree still settles as one worktree.
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Actions for side" }), { button: 0, ctrlKey: false });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Settle all threads" }));
+  await waitFor(() => expect(view.rpcCalls).toContainEqual({ method: "settle", input: { threadId: "side", includeWorktree: true } }));
+});

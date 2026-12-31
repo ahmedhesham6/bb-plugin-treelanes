@@ -192,7 +192,7 @@ describe("ThreadInbox", async () => {
     expect(titles[1]).toContain("Older");
   });
 
-  it("lists a child thread with its visible parent", async () => {
+  it("puts a child thread below its parent, one click away", async () => {
     await render([
       thread({ id: "parent", title: "Parent thread", createdAt: 1 }),
       thread({
@@ -203,9 +203,10 @@ describe("ThreadInbox", async () => {
       }),
     ]);
 
-    const rows = screen.getAllByRole("listitem");
-    expect(rows).toHaveLength(2);
     expect(screen.getByText("Parent thread")).toBeDefined();
+    expect(screen.queryByText("Child thread")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Expand Parent thread" }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByText("Child thread")).toBeDefined();
   });
 

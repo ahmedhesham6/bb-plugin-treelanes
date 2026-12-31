@@ -11,7 +11,7 @@ Treelanes is one bb plugin with a board and a sidebar for Git Worktrees.
 **Main Thread**: The saved thread that represents a Git Worktree in the sidebar. It remains the main thread when other threads start or finish work.
 _Avoid_: core thread, root card
 
-**Child Row**: Another thread in the same Git Worktree, shown below its Main Thread. This display does not change the thread's actual parent.
+**Child Row**: A thread shown below another one in the sidebar: below its parent, or below the Main Thread of its worktree when its parent is not there. The Main Thread of a Git Worktree that another thread started is also a Child Row of that thread, unless it is pinned. This display does not change the thread's actual parent.
 
 **Settled Thread**: A thread the user placed in Settled, with no newer attention or live work. Treelanes stores this state. Settled Threads do not appear on the board. An agent settles threads with `bb treelanes settle <thread-id ...>`.
 _Avoid_: archive, which is a bb action that hides the thread everywhere
