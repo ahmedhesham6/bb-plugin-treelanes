@@ -159,6 +159,8 @@ A Setup Step can have a team. The step's worker is the lead; each other member
 is its own thread with one responsibility. The plan can name the members, and
 you, the lead or any member can add or remove them while the step runs.
 
+![The Team tab: two members agree on an export in the talk, and the member list shows one responsibility each](docs/images/team.png)
+
 Open the Team tab on a Worktree Card to:
 
 - read the talk and write to one member, a group, or all. Your text reaches the
@@ -178,7 +180,7 @@ Members share the card's worktree and its files. The rules are in
 
 ## Sidebar
 
-<img src="docs/images/sidebar.png" alt="The Treelanes sidebar with one main thread per worktree and a child thread below its main thread" width="320">
+<img src="docs/images/sidebar.png" alt="The Treelanes sidebar: a main thread, its Setup Step threads below it, and the nine members of a team below their lead" width="272">
 
 One main thread per Git worktree, and all threads that come from it in one tree
 below it: a team below its lead, a lead below the main thread, and a worktree
