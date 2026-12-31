@@ -107,6 +107,7 @@ export function swarmMembers(task: ChoiceTask | null | undefined, choices: Choic
 
 /** Reject a swarm step whose team leaves out an agent that Settings puts in every swarm. */
 export function requireSwarmMembers(steps: SetupStep[], members: Choices): void {
+  if (!Object.keys(members).length) return;
   const free = [...steps.find(step => step.id === SWARM_STEP)?.team ?? []];
   // The choice with the most values looks first, so an open choice does not take its only match.
   for (const choice of Object.values(members).sort((a, b) => Object.keys(b).length - Object.keys(a).length)) {
@@ -141,7 +142,7 @@ export async function liveCatalog(sdk: Sdk, choices: Choices, environmentId?: st
     const providerModels = provider ? models[provider.id] : undefined;
     const model = providerModels?.find(candidate => candidate.model === choice.model);
     const message = !provider?.available ? `Harness ${choice.providerId} is not available.`
-      : choice.model && providerModels === null ? `Models for ${choice.providerId} could not load.`
+      : providerModels === null ? `Models for ${choice.providerId} could not load.`
       : choice.model && !model ? `Model ${choice.model} is not available for ${choice.providerId}.`
       : choice.reasoningLevel && !model?.efforts.includes(choice.reasoningLevel) ? `Effort ${choice.reasoningLevel} is not supported by ${choice.model}.`
       : null;

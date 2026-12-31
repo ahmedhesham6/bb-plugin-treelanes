@@ -25,7 +25,7 @@ import { importMigration, importOldData } from "./import-data";
 import { cardTeamSchema, memberNameSchema, messageSchema, newMemberSchema, teamRpc, teamTaskSchema, USER } from "./team-contract";
 import { createTeams, teamMigration } from "./team";
 import { createParallelSteps, MAX_WAKES, parallelStepsMigration, type ParallelLaunch } from "./parallel-steps";
-import { choicesSchema, type Choices, liveCatalog, requireStepChoices, requireTemplateStepChoices, stepChoices, swarmMembers, taskMapLayout, taskMapMigration, taskMapStore } from "./task-map";
+import { choicesSchema, type Choices, liveCatalog, requireStepChoices, requireSwarmMembers, requireTemplateStepChoices, stepChoices, swarmMembers, taskMapLayout, taskMapMigration, taskMapStore } from "./task-map";
 import {
   DEFAULT_STAGE,
   STAGE_IDS,
@@ -585,13 +585,10 @@ export default async function plugin(bb: BbPluginApi) {
       addPendingStageThreadLaunch.run(request.environment_id, state.stage, version);
       addWorktreeHistory.run(request.environment_id, state.stage, request.kind === "initial" ? "Automatic setup accepted" : "Bounded plan recovery accepted", "automation", version);
     },
-    swarmMembers: async (environmentId, task) => {
-      const members = swarmMembers(task, taskMap.read());
-      if (!Object.keys(members).length) return members;
-      // A harness that is signed out or has lost its model does not stop the task; health reports it.
-      const { problems } = await liveCatalog(bb.sdk, members, environmentId);
-      return Object.fromEntries(Object.entries(members).filter(([slot]) => !problems.some(problem => problem.slot === slot)));
-    },
+    swarmMembers: (environmentId, task, strict) => runnableSwarmMembers(environmentId, task).catch(error => {
+      if (strict) throw error;
+      return swarmMembers(task, taskMap.read());
+    }),
     checkTeams: (environmentId, projectId, plan) => teams.checkPlan(environmentId, projectId, plan.steps),
     listThreads: projectId => listThreads(projectId),
     retryThread: threadRetry.retry,
@@ -1212,6 +1209,21 @@ export default async function plugin(bb: BbPluginApi) {
     return team ? { team } : {};
   }
 
+  /** The agents that Settings puts in every swarm. One whose harness is signed out or cannot load its models does not stop the task; health reports it. */
+  async function runnableSwarmMembers(environmentId: string, task: TaskContext) {
+    const members = swarmMembers(task, taskMap.read());
+    if (!Object.keys(members).length) return members;
+    const { problems } = await liveCatalog(bb.sdk, members, environmentId);
+    return Object.fromEntries(Object.entries(members).filter(([slot]) => !problems.some(problem => problem.slot === slot)));
+  }
+
+  /** The mode of a new delivery: what the request says, else what the task already has, else the setting. The setting starts no swarm for a card that is past TDD. */
+  function deliveryMode(stage: string, task: { mode?: Mode }, setting: unknown, saved?: Mode): Mode {
+    const early = stage === "design" || stage === "tdd";
+    if (task.mode === "swarm" && !early) throw new Error("A swarm starts at TDD. Deliver this task with stage tdd, or use mode workflow.");
+    return task.mode ?? saved ?? (early ? setting as Mode : "workflow");
+  }
+
   /** A choice the live catalog cannot run fails here, in Design, and not later in setup planning. */
   async function requireRunnableStepChoices(task: TaskContext, environmentId: string) {
     const catalog = await liveCatalog(bb.sdk, task.stepChoices ?? {}, environmentId).catch(error => {
@@ -1245,7 +1257,9 @@ export default async function plugin(bb: BbPluginApi) {
     task.deliveryTarget ??= current.task?.deliveryTarget;
     task.mode ??= current.task?.mode;
     const modeChanged = (task.mode ?? "workflow") !== (current.task?.mode ?? "workflow");
-    if (modeChanged && boardWorker()) throw new Error("Only the orchestrator can change the mode. Keep the saved mode.");
+    if (modeChanged && current.task?.setup) throw new Error("The mode is fixed after the plan is saved. Keep the saved mode, or reopen the task to plan it again.");
+    // The kind selects the checks of a swarm step.
+    if (task.mode === "swarm") task.kind ??= current.task?.kind;
     // An unchanged choice stays valid, so a template or catalog change does not block later task updates.
     if (choicesChanged || modeChanged || task.kind !== current.task?.kind) requireTemplateStepChoices(task);
     if (choicesChanged) await requireRunnableStepChoices(task, context.environmentId);
@@ -1262,6 +1276,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (task.setup) {
       const active = task.setup.steps.findIndex(step => step.id === state.active_step_id);
       validateKindSteps(task, task.setup, active, fixedSteps);
+      if (!current.task?.setup) requireSwarmMembers(task.setup.steps, await runnableSwarmMembers(context.environmentId, task));
       // Settings bind steps that have not started; started and completed steps keep their choice.
       requireStepChoices(task, task.setup.steps.filter((step, index) => index >= active && !fixedSteps.has(step.id)), taskMap.read());
     }
@@ -1338,10 +1353,11 @@ export default async function plugin(bb: BbPluginApi) {
     const config = await settings.get();
     const assigned = readWorktreeState.get(worktree.environmentId) as WorktreeStateRow | undefined;
     const initialStage = config.startInDesign && (!assigned || assigned.stage === "design") ? "design" : input.stage;
+    const mode = deliveryMode(initialStage, input.task, config.mode, taskFor(worktree.environmentId).task?.mode);
     const moved = await moveThreadWorktree(threadId, initialStage, "Automatic delivery requested", "agent");
     if (moved.blockedReason) throw new Error(moved.blockedReason);
     // The run keeps the request as sent, so a retry after a change of the setting is still the same request.
-    await saveTaskContext(threadId, { ...input.task, mode: input.task.mode ?? config.mode as Mode });
+    await saveTaskContext(threadId, { ...input.task, mode });
     const job = setupAutomation.enqueue(worktree.environmentId, threadId, taskContextSchema.parse(input.task));
     await setupAutomation.tick(worktree.environmentId);
     return { queued: true, requestId: job.id, instruction: initialStage === "design" ? "This thread is the task orchestrator. Stay in Design and use /grilling. Automation starts after a checked design completion or an explicit user move to TDD." : "Read fresh context and follow the setup assignment in this thread. The board dispatches children after the plan is saved." };
@@ -1361,7 +1377,7 @@ export default async function plugin(bb: BbPluginApi) {
     const stage = config.startInDesign ? "design" : asked;
     const before = readWorktreeState.get(env) as WorktreeStateRow;
     const request = taskContextSchema.parse({ ...input, deliveryTarget: input.deliveryTarget ?? "pr", setup: undefined, deliveryStages: undefined });
-    const task: TaskContext = { ...request, mode: request.mode ?? config.mode as Mode };
+    const task: TaskContext = { ...request, mode: deliveryMode(stage, request, config.mode) };
     if (task.stepChoices && !Object.keys(task.stepChoices).length) delete task.stepChoices;
     requireTemplateStepChoices(task);
     if (task.stepChoices) await requireRunnableStepChoices(task, env);

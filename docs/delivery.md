@@ -108,7 +108,9 @@ type SetupStep = {
   for a PR target. `work` has the checks and main skills of the kind's fixed
   steps, or of a feature without a kind. The first plan must give `work` a Team
   Member for each agent that the task map puts in every swarm and that can run.
-  A task gets its mode from the setting at delivery and keeps it.
+  A task gets its mode from the setting at delivery
+  and keeps it. The setting does not start a swarm for a task that is delivered
+  past TDD. `stageChecks` for TDD, Quality and Simplify all apply to `work`.
 - The board stores the resolved choice before dispatch.
   `execution.selectedSkills` holds skill references from board context. It
   limits no tools; the existing permission settings apply.

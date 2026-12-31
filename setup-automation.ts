@@ -39,8 +39,8 @@ export function createSetupAutomation(bb: BbPluginApi, db: Db, hooks: {
   useInitiatingThread(): Promise<boolean>;
   choices(): Choices;
   commit(request: SetupRequest, plan: SetupPlan): void;
-  /** The agents that Settings puts in every swarm and that can run now. */
-  swarmMembers(environmentId: string, task: TaskContext): Promise<Choices>;
+  /** The agents that Settings puts in every swarm and that can run now. When the catalog cannot answer: all of them, or an error if strict. */
+  swarmMembers(environmentId: string, task: TaskContext, strict: boolean): Promise<Choices>;
   checkTeams(environmentId: string, projectId: string, plan: SetupPlan): Promise<void>;
   listThreads(projectId: string): Promise<Thread[]>;
   retryThread(threadId: string, environmentId: string, assignment: string, eligible: () => boolean, force?: boolean): Promise<void>;
@@ -214,7 +214,8 @@ export function createSetupAutomation(bb: BbPluginApi, db: Db, hooks: {
     const context = fresh(job);
     const prompt = buildSetupPrompt({ environmentId: env, requestId: job.id, taskRevision: context.taskRevision,
       stage: context.stage, activeStepId: context.activeStepId, recoveryReason: job.reason, task: context.task!,
-      stepChoices: stepChoices(context.task, hooks.choices()), swarmMembers: await hooks.swarmMembers(env, context.task!) });
+      stepChoices: stepChoices(context.task, hooks.choices()), 
+      swarmMembers: await hooks.swarmMembers(env, context.task!, false) });
     fresh(job);
     if (hooks.disposed()) return;
     const claim = db.prepare("UPDATE worktree_setup_requests SET status = 'starting', attempts = attempts + 1, updated_at = ?, prepared_json = ? WHERE id = ? AND status = 'pending' AND attempts = ?")
@@ -268,7 +269,7 @@ export function createSetupAutomation(bb: BbPluginApi, db: Db, hooks: {
     validateSetupProposal(context.task!, plan, context.stage, context.activeStepId, job.kind === "recovery");
     const active = job.kind === "recovery" ? plan.steps.findIndex(step => step.id === context.activeStepId) : 0;
     requireStepChoices(context.task, plan.steps.slice(Math.max(0, active)), hooks.choices());
-    if (job.kind !== "recovery") requireSwarmMembers(plan.steps, await hooks.swarmMembers(job.environment_id, context.task!));
+    if (job.kind !== "recovery") requireSwarmMembers(plan.steps, await hooks.swarmMembers(job.environment_id, context.task!, true));
     await Promise.all(plan.steps.map(step => resolveStepExecution(bb.sdk, { environmentId: job.environment_id, projectId: thread.projectId }, step.execution)));
     await hooks.checkTeams(job.environment_id, thread.projectId, plan);
     fresh(job);

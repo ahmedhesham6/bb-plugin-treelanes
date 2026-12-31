@@ -23,7 +23,7 @@ New members share the card's worktree, so agree who edits which files. More memb
 
 In step `work` of a swarm task you are the lead, and there is no plan of steps to follow. The step's skills and checks say what must be true at the end; you decide who does it, and when.
 
-- Read the task and the code first. Start a member for each part that can go on without the others, and give each one the files or question that it alone owns. When the work is one small change, do it yourself.
+- Read the task and the code first. Start a member for each part that can go on without the others, and give each one the files or question that it alone owns. When the work is one small change, do it yourself; you then need only the reviewer.
 - Work at the same time as the members: take a part of your own. Members who are in the plan already run; give them real work from the start.
 - Choose a harness and model per member from `treelanes_catalog`. A member on another harness sees other faults, so use one for the review.
 - Start the reviewer when there is code to read, not at the very end. It wrote none of that code, tries to break it with real runs, and writes its findings to the member who owns the code. That member fixes and answers directly.

@@ -36,7 +36,7 @@ Existing tasks may use `deliveryStages` and `stageChecks` instead of `setup`. Pr
 
 ## Mode
 
-A task runs as a `workflow` (the fixed steps of its kind, one worker each) or as a `swarm` (one step, `work`, whose lead forms its own team). The Settings mode applies when you leave `mode` out. Set `"mode":"swarm"` or `"mode":"workflow"` only when the user asks for it for this task, and cite the request in `confirmations`. Save `kind` in both modes: it selects the checks and skills. Change the mode in Design, before setup planning.
+A task runs as a `workflow` (the fixed steps of its kind, one worker each) or as a `swarm` (one step, `work`, whose lead forms its own team). The Settings mode applies when you leave `mode` out. Set `"mode":"swarm"` or `"mode":"workflow"` only when the user asks for it for this task, and cite the request in `confirmations`. Save `kind` in both modes: it selects the checks and skills. Change the mode in Design; it is fixed after the plan is saved. A swarm starts at TDD, so deliver it with `stage` `design` or `tdd`.
 
 ## Step choice for one task
 

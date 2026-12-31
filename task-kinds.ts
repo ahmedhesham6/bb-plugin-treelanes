@@ -135,6 +135,9 @@ export function validateKindSteps(task: KindTask, plan: SetupPlan, active = -1, 
     if (!template.some(step => step.id === stepId)) throw new Error(`Skipped step ${JSON.stringify(stepId)} is not a ${task.kind ?? "task kind"} template step.`);
     if (stepId === SWARM_STEP) throw new Error(`Keep step "${SWARM_STEP}": it does the task in swarm mode.`);
   }
+  // The first plan of a swarm is its template; the lead splits the work while it runs.
+  const extra = task.mode === "swarm" && active < 0 && plan.steps.find(step => !template.some(expected => expected.id === step.id));
+  if (extra) throw new Error(`Remove step ${JSON.stringify(extra.id)}. A swarm task has only the steps ${template.map(step => step.id).join(", ")}; the lead decides the rest.`);
   const indexes = template.map(expected => plan.steps.findIndex(step => step.id === expected.id));
   const placed = indexes.reduce((last, index, t) => index >= 0 && index <= active ? t : last, -1);
   const fixed = (index: number) => typeof started === "boolean" ? started && index === active : started.has(plan.steps[index]!.id);
