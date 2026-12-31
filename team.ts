@@ -15,7 +15,7 @@ type ListedThread = { id: string; archivedAt?: number | null; deletedAt?: number
 
 /** The step a card works on now. A team belongs to one of these and ends with it. */
 export type TeamStep = { environmentId: string; stage: string; stageUpdatedAt: number; title: string;
-  ownerThreadId: string | null; paused: boolean; planned: Omit<NewMember, "threadId">[] };
+  ownerThreadId: string | null; paused: boolean; planned: (Omit<NewMember, "threadId"> & { defaults: SetupStep["execution"] })[] };
 type Execution = Omit<ResolvedStepExecution, "reason">;
 type TeamRow = { id: number; environment_id: string; project_id: string; stage_updated_at: number; stage: string; title: string; planned_at: number | null };
 type MemberRow = { id: number; team_id: number; name: string; responsibility: string; groups_json: string; thread_id: string | null;
@@ -167,11 +167,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     const team = await ensureTeam(environmentId);
     db.transaction(() => {
       if (hooks.disposed() || !isCurrent(team)) return;
-      for (const row of membersOf(team)) if (old(row)) {
-        db.prepare("UPDATE team_members SET left_at = ? WHERE id = ?").run(Date.now(), row.id);
-        db.prepare("UPDATE team_deliveries SET status = 'failed', error = 'The member left.' WHERE team_id = ? AND recipient = ? AND status = 'waiting'").run(team.id, row.name);
-        db.prepare("UPDATE team_tasks SET assignee = NULL, updated_at = ? WHERE team_id = ? AND assignee = ? AND status = 'open'").run(Date.now(), team.id, row.name);
-      }
+      for (const row of membersOf(team)) if (old(row)) leave(row);
       const members = membersOf(team);
       const taken = new Set([LEAD, USER, ALL, ORCHESTRATOR, BOARD, ...members.map(member => member.name), ...members.flatMap(groupsOf)]);
       for (const worker of workers.filter(worker => !members.some(member => member.thread_id === worker.threadId))) {
@@ -230,9 +226,9 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
 
   function batchExecution(environmentId: string, projectId: string, planned?: SetupStep["execution"]) {
     const cache = new Map<string, Promise<Execution>>();
-    return (member: Parameters<typeof resolveExecution>[2]) => {
-      const key = JSON.stringify([member.providerId, member.model, member.reasoningLevel, member.skills]);
-      if (!cache.has(key)) cache.set(key, resolveExecution(environmentId, projectId, member, planned));
+    return (member: Parameters<typeof resolveExecution>[2], defaults = planned) => {
+      const key = JSON.stringify([member.providerId, member.model, member.reasoningLevel, member.skills, defaults]);
+      if (!cache.has(key)) cache.set(key, resolveExecution(environmentId, projectId, member, defaults));
       return cache.get(key)!;
     };
   }
@@ -283,7 +279,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     const known = new Set((db.prepare("SELECT name FROM team_members WHERE team_id = ?").all(team.id) as { name: string }[]).map(row => row.name));
     const executionFor = batchExecution(environmentId, team.project_id);
     const members = await Promise.all(now.step.planned.filter(member => !known.has(member.name)).map(async member => {
-      try { return { member, execution: await executionFor(member), error: null }; }
+      try { return { member, execution: await executionFor(member, member.defaults), error: null }; }
       catch (error) { return { member, execution: null, error: errorText(error) }; }
     }));
     db.transaction(() => {
@@ -373,18 +369,21 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     changed(team.environment_id);
   }
 
+  const leave = db.transaction((member: MemberRow) => {
+    const { name, team_id: teamId } = member;
+    db.prepare("UPDATE team_members SET left_at = ? WHERE id = ?").run(Date.now(), member.id);
+    db.prepare("UPDATE team_deliveries SET status = 'failed', error = 'The member left.' WHERE team_id = ? AND recipient = ? AND status IN ('waiting', 'sending', 'held')").run(teamId, name);
+    const tasks = db.prepare("SELECT id FROM team_tasks WHERE team_id = ? AND assignee = ? AND status = 'open'").all(teamId, name) as { id: number }[];
+    db.prepare("UPDATE team_tasks SET assignee = NULL, updated_at = ? WHERE team_id = ? AND assignee = ? AND status = 'open'").run(Date.now(), teamId, name);
+    return tasks.map(task => task.id);
+  });
+
   async function removeMember(environmentId: string, name: string, by: string) {
     const team = current(environmentId)?.team;
     const member = team && membersOf(team).find(row => row.name === name);
     if (!member) throw new Error(`The team has no member ${name}.`);
     if (member.own_step) throw new Error(`${name} runs its own Setup Step beside this one, so it stays until the steps end.`);
-    const released = db.transaction(() => {
-      db.prepare("UPDATE team_members SET left_at = ? WHERE id = ?").run(Date.now(), member.id);
-      db.prepare("UPDATE team_deliveries SET status = 'failed', error = 'The member left.' WHERE team_id = ? AND recipient = ? AND status IN ('waiting', 'sending', 'held')").run(team.id, name);
-      const tasks = db.prepare("SELECT id FROM team_tasks WHERE team_id = ? AND assignee = ? AND status = 'open'").all(team.id, name) as { id: number }[];
-      db.prepare("UPDATE team_tasks SET assignee = NULL, updated_at = ? WHERE team_id = ? AND assignee = ? AND status = 'open'").run(Date.now(), team.id, name);
-      return tasks.map(task => task.id);
-    })();
+    const released = leave(member);
     if (by !== name && member.thread_id) post(team, by, [name], [], `${name} is no longer in the team.`);
     membersChanged(environmentId);
     return { left: name, releasedTasks: released, note: member.thread_id && by !== name ? `Thread ${member.thread_id} keeps its present turn. Stop that thread if its work must end now.` : undefined };

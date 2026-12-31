@@ -12,7 +12,7 @@ const execution = { providerId: "codex", model: "small", reasoningLevel: "low", 
 const step = (id: string, stage: string, team?: unknown[]) => ({ id, title: `Step ${id}`, stage, instructions: "Do the work", checks: [`${id} check`], execution, ...(team ? { team } : {}) });
 
 /** A card in TDD whose first Setup Step has the given team. A spawned or messaged thread is active until idle() ends its turn. */
-async function teamCard(team: unknown[] | undefined, options: { start?: boolean; pr?: boolean } = {}) {
+async function teamCard(team: unknown[] | undefined, options: { start?: boolean; pr?: boolean; steps?: unknown[] } = {}) {
   const snapshot = makeWorkspaceSdk({ files: { "src/file.ts": { content: "new" } } });
   const root = { ...makeThreadResponse({ id: "root", projectId: "project", parentThreadId: null, status: "idle" }), environmentId: "env", environmentName: "test",
     environmentBranchName: "feat/test", environmentWorkspaceDisplayKind: "managed-worktree" as const };
@@ -77,7 +77,7 @@ async function teamCard(team: unknown[] | undefined, options: { start?: boolean;
   const task = { deliveryTarget: options.pr ? "pr" : "local", outcome: "Fix the bug", scope: ["src"], decisions: [], requiredChecks: ["Regression"], allowedActions: ["Edit"] };
   await host.behavior.callAgentTool("treelanes_deliver", { stage: "tdd", task }, { threadId: "root", projectId: "project" });
   const planner = threads[1]!;
-  await tool(planner.id, "apply_setup", { setup: { summary: "Team flow", steps: [step("build", "tdd", team), options.pr ? step("watch", "pr") : step("quality", "quality")] } });
+  await tool(planner.id, "apply_setup", { setup: { summary: "Team flow", steps: options.steps ?? [step("build", "tdd", team), options.pr ? step("watch", "pr") : step("quality", "quality")] } });
   if (options.start !== false) await idle(planner.id);
   const lead = () => threads.find(row => row.title?.startsWith("Workflow TDD ["))!;
   const reload = async () => {
@@ -544,4 +544,34 @@ it("reports a message failure when bb cannot read a member after five tries", as
   await t.tool(t.thread("coder").id, "message", { to: ["tester"], text: "Check" });
   for (let i = 0; i < 4; i++) await t.reconcile();
   expect((await t.view()).messages[0]?.failedFor).toEqual(["tester"]);
+});
+
+describe("Teams in a Parallel Group", () => {
+  const parallel = [
+    { ...step("build", "tdd"), parallel: "work" },
+    { ...step("hunt", "tdd"), parallel: "work", execution: { ...execution, providerId: "claude-code", model: "large" } },
+    step("quality", "quality"),
+  ];
+
+  it("uses the Execution Choice of the step that planned the member", async () => {
+    const steps = parallel.map(row => row.id === "hunt" ? { ...row, team: [{ name: "helper", responsibility: "Read" }] } : row);
+    const t = await teamCard(undefined, { steps });
+    expect(t.spawns.find(row => row.title.startsWith("Team helper"))).toMatchObject({ providerId: "claude-code", model: "large" });
+  });
+
+  it("keeps a held message away from a replacement worker after Plan Recovery", async () => {
+    const t = await teamCard(undefined, { steps: parallel });
+    const hunt = (await t.view()).members.find(row => row.name === "hunt")!.threadId!;
+    t.threads.find(row => row.id === hunt)!.status = "idle";
+    t.lastEvent.set(hunt, { type: "system/thread/interrupted", data: { reason: "manual-stop" } });
+    await t.tool(t.lead().id, "message", { to: ["hunt"], text: "Old work" });
+    await t.tool(t.lead().id, "recover", { reason: "Change the plan" });
+    await t.idle(t.lead().id);
+    await t.tool(t.planner.id, "apply_setup", { setup: { summary: "Recovery", steps: parallel } });
+    await t.idle(t.planner.id);
+    const next = (await t.view()).members.find(row => row.name === "hunt")!.threadId!;
+    expect(next).not.toBe(hunt);
+    expect(t.sentTo(next)).toEqual([]);
+    expect((await t.view()).messages[0]?.failedFor).toEqual(["hunt"]);
+  });
 });

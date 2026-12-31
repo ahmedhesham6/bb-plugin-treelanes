@@ -523,7 +523,7 @@ export default async function plugin(bb: BbPluginApi) {
       // The steps of a Parallel Group share one team.
       const steps = parallelGroup(saved.task?.setup, state.active_step_id);
       return { environmentId, stage: state.stage, stageUpdatedAt: state.updated_at, title: steps.map(step => step.title).join(" + ").slice(0, 300) || stageLabel(state.stage as StageId),
-        ownerThreadId: state.owner_thread_id ?? null, paused: paused(environmentId), planned: steps.flatMap(step => step.team ?? []) };
+        ownerThreadId: state.owner_thread_id ?? null, paused: paused(environmentId), planned: steps.flatMap(step => (step.team ?? []).map(member => ({ ...member, defaults: step.execution }))) };
     },
     environmentFor: async threadId => {
       const { environmentId } = await worktreeForThread(threadId);
