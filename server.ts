@@ -21,7 +21,8 @@ import { buildStagePrompt, DEFAULT_STAGE_PROMPTS } from "./stage-prompts";
 import { setupProposalSchema } from "./setup-request";
 import { sidebar, sidebarMigrations } from "./sidebar/server";
 import { importMigration, importOldData } from "./import-data";
-import { cardTeamSchema, teamRpc } from "./team-contract";
+import { cardTeamSchema, lessonSchema, memberNameSchema, messageSchema, newMemberSchema, teamRpc, teamTaskSchema, USER } from "./team-contract";
+import { createTeams, teamMigration } from "./team";
 import { choicesSchema, type Choices, liveCatalog, requireStepChoices, requireTemplateStepChoices, stepChoices, taskMapLayout, taskMapMigration, taskMapStore } from "./task-map";
 import {
   DEFAULT_STAGE,
@@ -382,6 +383,7 @@ export default async function plugin(bb: BbPluginApi) {
     INSERT OR IGNORE INTO worktree_finished_pull_requests
       SELECT environment_id, json_extract(outcome_json, '$.pullRequest.url'), task_revision FROM worktree_setup_outcomes
       WHERE json_extract(outcome_json, '$.pullRequest.url') IS NOT NULL;`,
+    teamMigration,
   ]);
   const taskMap = taskMapStore(db);
   const sidebarState = sidebar(bb, db, {
@@ -498,6 +500,31 @@ export default async function plugin(bb: BbPluginApi) {
   const threadRetry = createThreadRetry(bb, db, () => disposed);
   const stageContinuation = createStageContinuation(bb, db, () => disposed);
   const tddRepair = createTddRepair(bb, db, () => disposed);
+  const readExecution = (environmentId: string, stage: string, version: number) => {
+    const row = db.prepare("SELECT execution_json FROM worktree_stage_thread_launches WHERE environment_id = ? AND stage = ? AND stage_updated_at = ?")
+      .get(environmentId, stage, version) as { execution_json: string | null } | undefined;
+    return row?.execution_json ? JSON.parse(row.execution_json) as Awaited<ReturnType<typeof resolveStepExecution>> : null;
+  };
+  const teams = createTeams(bb, db, {
+    step(environmentId) {
+      const state = readWorktreeState.get(environmentId) as WorktreeStateRow | undefined;
+      if (!state) return null;
+      const step = activeSetupStep(taskFor(environmentId).task?.setup, state.active_step_id);
+      return { environmentId, stage: state.stage, stageUpdatedAt: state.updated_at, title: step?.title ?? stageLabel(state.stage as StageId),
+        ownerThreadId: state.owner_thread_id ?? null, paused: paused(environmentId), planned: step?.team ?? [] };
+    },
+    environmentFor: async threadId => (await currentContext(threadId, false)).environmentId,
+    orchestrator: environmentId => setupAutomation.orchestrator(environmentId),
+    leadExecution(environmentId) {
+      const state = readWorktreeState.get(environmentId) as WorktreeStateRow | undefined;
+      return state ? readExecution(environmentId, state.stage, state.updated_at) : null;
+    },
+    listThreads: (projectId, archived) => listThreads(projectId, archived),
+    retryThread: threadRetry.retry,
+    retryState: threadRetry.read,
+    saveTitle: (threadId, original, title, at) => { sidebarState.titles.saveStepTitles([{ threadId, original, title, at }]); },
+    disposed: () => disposed,
+  });
   const setupAutomation = createSetupAutomation(bb, db, {
     choices: () => taskMap.read(),
     useInitiatingThread: async () => (await settings.get()).useInitiatingThread,
@@ -523,6 +550,7 @@ export default async function plugin(bb: BbPluginApi) {
         .run(request.environment_id, state.stage, state.updated_at);
       db.prepare("UPDATE worktree_cards SET updated_at = ?, active_step_id = ?, owner_thread_id = NULL WHERE environment_id = ?")
         .run(version, activeId, request.environment_id);
+      if (request.kind === "recovery") teams.follow(request.environment_id, state.updated_at, version);
       addPendingStageThreadLaunch.run(request.environment_id, state.stage, version);
       addWorktreeHistory.run(request.environment_id, state.stage, request.kind === "initial" ? "Automatic setup accepted" : "Bounded plan recovery accepted", "automation", version);
     },
@@ -776,6 +804,8 @@ export default async function plugin(bb: BbPluginApi) {
       saveStageThreadLaunch.run(environmentId, stage, stageUpdatedAt, "started", thread.id);
       setOwner.run(thread.id, environmentId, stageUpdatedAt);
       saveStepTitles(environmentId);
+      // The lead runs already, so a member that cannot start is a problem of the team and not of this launch.
+      await teams.tick(environmentId).catch(error => bb.log.error(`Team of ${environmentId}: ${error instanceof Error ? error.message : String(error)}`));
       return thread;
     })();
     stageThreadStarts.set(startKey, start);
@@ -930,6 +960,9 @@ export default async function plugin(bb: BbPluginApi) {
         worktree.environmentId,
         saved.stage,
       );
+      if (saved.owner_thread_id !== threadId && (await teams.working(worktree.environmentId)).length) {
+        return { ...worktree, stage: saved.stage, blockedReason: `The team of ${stageLabel(saved.stage)} is still working. Only its lead can move this Worktree Card now.` };
+      }
       if (liveWorker && liveWorker.id !== threadId) {
         return {
           environmentId: worktree.environmentId,
@@ -1077,7 +1110,14 @@ export default async function plugin(bb: BbPluginApi) {
       requiredChecks: requiredStageChecks(state.stage, saved.task, state.active_step_id),
       nextStage: saved.task?.setup ? nextStep?.stage ?? null : nextDeliveryStage(state.stage, saved.task),
       paused: paused(environmentId),
+      ...(snapshot ? await teamContext(environmentId, threadId) : {}),
       ...(snapshot ? { workspaceDigest: await captureWorkspace(bb.sdk, environmentId) } : {}) };
+  }
+
+  async function teamContext(environmentId: string, threadId: string) {
+    const [team, projectId] = await Promise.all([teams.context(environmentId, threadId), teams.projectOf(environmentId)]);
+    const lessons = teams.lessons(projectId, "", 10).map(({ id, text }) => ({ id, text }));
+    return { ...(team ? { team } : {}), ...(lessons.length ? { lessons } : {}) };
   }
 
   /** A choice the live catalog cannot run fails here, in Design, and not later in setup planning. */
@@ -1151,6 +1191,7 @@ export default async function plugin(bb: BbPluginApi) {
         db.prepare("UPDATE worktree_stage_thread_launches SET status = 'paused', last_error = 'Selection corrected in a newer task revision' WHERE environment_id = ? AND stage = ? AND stage_updated_at = ?")
           .run(context.environmentId, state.stage, state.updated_at);
         db.prepare("UPDATE worktree_cards SET updated_at = ? WHERE environment_id = ?").run(version, context.environmentId);
+        teams.follow(context.environmentId, state.updated_at, version);
       }
       if (!state.active_step_id && task.setup && state.stage !== "design") {
         db.prepare("UPDATE worktree_cards SET active_step_id = ? WHERE environment_id = ?").run(task.setup.steps[0]!.id, context.environmentId);
@@ -1429,7 +1470,9 @@ export default async function plugin(bb: BbPluginApi) {
         .run(context.environmentId, context.stage, context.stageUpdatedAt);
     })();
     bb.realtime.publish("board-changed", { environmentId: context.environmentId, stage: context.stage });
+    const waitingForTeam = (await teams.working(context.environmentId)).map(member => member.name);
     return { recorded: true, stage: context.stage, stageUpdatedAt: context.stageUpdatedAt,
+      ...(waitingForTeam.length ? { waitingForTeam, teamNote: "The card moves when these members are idle and no file changed after this receipt." } : {}),
       ...(evidence.checks.some(nonTaskFailure) ? { validationLimits: evidence.checks.filter(nonTaskFailure), instruction: "Stage recorded with non-task failures. Preserve failed statuses through Quality, Simplify and PR Watch. PR Watch owns getting required checks green; do not report ready to merge before then." } : {}) };
   }
 
@@ -1468,6 +1511,7 @@ export default async function plugin(bb: BbPluginApi) {
       const evidence = completionEvidenceSchema.parse(JSON.parse(row.evidence_json));
       const config = await settings.get();
       if (state.stage === "design" ? !config.autoAdvanceGrilling : !config.autoAdvanceImplementation) return;
+      if ((await teams.working(environmentId)).length) return;
       const worker = await bb.sdk.threads.get({ threadId });
       if (holdsDispatch(worker) || (await bb.sdk.threads.interactions.list({ threadId })).length) return;
       if ((await bb.sdk.threads.queuedMessages.list({ threadId })).length) return;
@@ -1520,6 +1564,22 @@ export default async function plugin(bb: BbPluginApi) {
     })();
   }
 
+  /** True when the Stage Owner's turn failed. A bounded Same-thread Retry starts when it may. */
+  async function retryFailedOwner(environmentId: string, state: WorktreeStateRow, force: boolean, automatic: boolean) {
+    if (!state.owner_thread_id) return false;
+    const owner = await bb.sdk.threads.get({ threadId: state.owner_thread_id });
+    if (owner?.status !== "error") return false;
+    if (!force && !automatic) return true;
+    const revision = taskFor(environmentId).revision;
+    await threadRetry.retry(owner.id, environmentId, `stage:${environmentId}:${state.updated_at}:${revision}`, () => {
+      const current = readWorktreeState.get(environmentId) as WorktreeStateRow | undefined;
+      return current?.updated_at === state.updated_at && current.owner_thread_id === owner.id &&
+        taskFor(environmentId).revision === revision && !paused(environmentId) &&
+        !blockedAttempt(environmentId) && !setupAutomation.pending(environmentId);
+    }, force);
+    return true;
+  }
+
   async function reconcilePass(options: ReconcileScope) {
     const inScope = (environmentId: string) => !options.environmentIds || options.environmentIds.has(environmentId);
     const listed = await listThreads(options.projectId ?? undefined);
@@ -1551,9 +1611,15 @@ export default async function plugin(bb: BbPluginApi) {
             state.owner_thread_id = orphan.id;
           }
         }
+        await teams.tick(card.environmentId, { force: options.force, retry: options.force || config.autoAdvanceImplementation, listed });
+        const teamWorks = (await teams.working(card.environmentId, listed)).length > 0;
         // The orchestrator's own turn and background work never hold dispatch or retry.
         const orchestratorId = setupAutomation.orchestrator(card.environmentId);
-        if (await findDispatchHolder(bb.sdk, threads, orchestratorId)) continue;
+        if (teamWorks || await findDispatchHolder(bb.sdk, threads, orchestratorId)) {
+          // A lead that waits for its members is not stuck. A lead whose turn failed is retried while they work.
+          if (teamWorks && state.stage !== "review" && !blockedAttempt(card.environmentId)) await retryFailedOwner(card.environmentId, state, options.force, config.autoAdvanceImplementation);
+          continue;
+        }
         if ((await bb.sdk.environments.get({ environmentId: card.environmentId })).status !== "ready") continue;
         const blocker = blockedAttempt(card.environmentId);
         if (blocker) {
@@ -1587,32 +1653,21 @@ export default async function plugin(bb: BbPluginApi) {
           if (!pr || pr.outcome === "unavailable" || (pr.outcome === "available" && pr.pullRequest.state === "closed")) continue;
         }
         if (state.owner_thread_id && !["design", "review", "done", "tickets"].includes(state.stage)) {
-          const owner = await bb.sdk.threads.get({ threadId: state.owner_thread_id });
-          if (owner?.status === "error") {
-            if (!options.force && !config.autoAdvanceImplementation) continue;
-            const revision = taskFor(card.environmentId).revision;
-            await threadRetry.retry(owner.id, card.environmentId, `stage:${card.environmentId}:${state.updated_at}:${revision}`, () => {
-              const current = readWorktreeState.get(card.environmentId) as WorktreeStateRow | undefined;
-              return current?.updated_at === state.updated_at && current.owner_thread_id === owner.id &&
-                taskFor(card.environmentId).revision === revision && !paused(card.environmentId) &&
-                !blockedAttempt(card.environmentId) && !setupAutomation.pending(card.environmentId);
-            }, options.force);
-            continue;
-          }
+          if (await retryFailedOwner(card.environmentId, state, options.force, config.autoAdvanceImplementation)) continue;
         }
         if (state.owner_thread_id) await advanceCompleted(card.environmentId, state.owner_thread_id);
         const current = readWorktreeState.get(card.environmentId) as WorktreeStateRow;
         if (current.updated_at !== state.updated_at) continue;
         const saved = taskFor(card.environmentId);
         if (config.autoAdvanceImplementation && state.owner_thread_id && ["tdd", "quality", "simplify"].includes(state.stage) &&
-            prDelivery(saved.task) && !readResult.get(card.environmentId, state.updated_at)) {
+            (prDelivery(saved.task) || teams.threadIds(card.environmentId).length) && !readResult.get(card.environmentId, state.updated_at)) {
           await stageContinuation.resume(state.owner_thread_id, card.environmentId, state.stage,
             `${card.environmentId}:${state.updated_at}:${saved.revision}`, () => {
               const latest = readWorktreeState.get(card.environmentId) as WorktreeStateRow | undefined;
               return latest?.updated_at === state.updated_at && latest.owner_thread_id === state.owner_thread_id &&
                 taskFor(card.environmentId).revision === saved.revision && !paused(card.environmentId) &&
                 !blockedAttempt(card.environmentId) && !readResult.get(card.environmentId, state.updated_at) && !setupAutomation.pending(card.environmentId);
-            }, (threads.find(thread => thread.id === state.owner_thread_id)?.activity?.activeBackgroundCommandCount ?? 0) > 0);
+            }, [state.owner_thread_id, ...teams.threadIds(card.environmentId)].some(id => (listed.find(thread => thread.id === id)?.activity?.activeBackgroundCommandCount ?? 0) > 0));
         }
         // Old requests cannot restart work after an explicit stage change.
         db.prepare(`UPDATE worktree_stage_thread_launches SET status = 'paused', last_error = 'Superseded by a newer stage'
@@ -1723,6 +1778,7 @@ export default async function plugin(bb: BbPluginApi) {
         }
         else if ((await bb.sdk.threads.interactions.list({ threadId: owner.id })).length) { status = "waiting-for-decision"; error ??= "The stage worker has a pending question or approval."; }
         else if (holdsDispatch(owner) || (await bb.sdk.threads.queuedMessages.list({ threadId: owner.id })).length) return [];
+        else if ((await teams.working(card.environmentId, listed)).length) return [];
         else if (holder) status = "waiting-for-thread";
         else if (launch.last_error) status = "evidence-stale";
         else if (card.stage !== "pr" && !readResult.get(card.environmentId, card.stageUpdatedAt)) {
@@ -1851,7 +1907,7 @@ export default async function plugin(bb: BbPluginApi) {
             launch?.status === "pending" && !blocker
               ? { stage, label: stage === "pr" ? "Start PR thread" : `Start ${stageLabel(stage)} thread` }
               : null,
-          team: null,
+          team: teams.cardTeam(environmentId, threadById),
           threads: rows.map((thread) => ({
             id: thread.id,
             title: displayTitle(thread),
@@ -1869,12 +1925,12 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   bb.rpc.register(rpcContract, {
-    getTeam: async () => { throw new Error("Not ready."); },
-    sendTeamMessage: async () => { throw new Error("Not ready."); },
-    addTeamMembers: async () => { throw new Error("Not ready."); },
-    removeTeamMember: async () => { throw new Error("Not ready."); },
-    changeTeamTask: async () => { throw new Error("Not ready."); },
-    removeLesson: async () => { throw new Error("Not ready."); },
+    getTeam: ({ environmentId, ...options }) => teams.view(environmentId, options),
+    sendTeamMessage: async ({ environmentId, ...message }) => ({ id: (await teams.send(environmentId, USER, message)).id }),
+    addTeamMembers: async ({ environmentId, members }) => { await teams.addMembers(environmentId, members, USER); return { ok: true as const }; },
+    removeTeamMember: async ({ environmentId, name }) => { await teams.removeMember(environmentId, name, USER); return { ok: true as const }; },
+    changeTeamTask: async ({ environmentId, change }) => { await teams.changeTask(environmentId, USER, change); return { ok: true as const }; },
+    removeLesson: async ({ environmentId, id }) => { teams.removeLesson(await teams.projectOf(environmentId), id); return { ok: true as const }; },
     getBoard: ({ projectId }) => getBoard(projectId),
     moveCard: ({ environmentId, stage, note }) =>
       moveWorktree(environmentId, stage, note, "panel"),
@@ -2005,12 +2061,68 @@ export default async function plugin(bb: BbPluginApi) {
     async execute(input, context) { return JSON.stringify(await requestPlanRecovery(context.threadId, input.reason, input.nextAction)); },
   });
 
+  const teamToolSchema = z.object({
+    add: z.array(newMemberSchema).min(1).max(100).optional().describe("Members to start or let in now. Each works at the same time, on any harness and model (treelanes_catalog)."),
+    remove: z.string().trim().max(32).optional().describe("The member who leaves. Give your own name to leave. Its open tasks go back to the list."),
+    groups: z.object({ name: z.string().trim().max(32), join: z.array(memberNameSchema).max(16).optional(), leave: z.array(z.string()).max(16).optional() }).strict().optional()
+      .describe("Put a member into groups or take it out."),
+    with: z.string().trim().max(32).optional().describe("Read only messages from or to this name."),
+    beforeMessage: z.number().int().positive().optional().describe("Read the messages before this number."),
+    messages: z.number().int().min(0).max(100).optional().describe("How many messages to read. Default 20."),
+    environmentId: z.string().trim().max(128).optional().describe("The card's worktree ID, only to join its team from another worktree."),
+  }).strict();
+  async function teamTool(threadId: string, { add, remove, groups, environmentId, ...read }: z.infer<typeof teamToolSchema>) {
+    if (add || remove || groups) {
+      const self = await teams.caller(threadId, environmentId);
+      const joins = Boolean(add?.length === 1 && add[0]!.threadId === threadId);
+      const name = self.name ?? (joins ? add![0]!.name : null);
+      if (!name) await teams.memberCaller(threadId);
+      return { ...(add ? await teams.addMembers(self.environmentId, add, name!, threadId) : {}),
+        ...(remove ? await teams.removeMember(self.environmentId, remove, name!) : {}),
+        ...(groups ? teams.changeGroups(self.environmentId, groups.name, groups) : {}) };
+    }
+    return teams.agentView(threadId, read, environmentId);
+  }
+  async function messageTool(threadId: string, message: z.infer<typeof messageSchema>) {
+    const self = await teams.memberCaller(threadId);
+    return teams.send(self.environmentId, self.name, message);
+  }
+  async function teamTaskTool(threadId: string, change: z.infer<typeof teamTaskSchema>) {
+    const self = await teams.memberCaller(threadId);
+    return teams.changeTask(self.environmentId, self.name, change);
+  }
+  const authorOf = async (threadId: string) => {
+    const { title, titleFallback } = await bb.sdk.threads.get({ threadId });
+    return (title ?? titleFallback ?? threadId).slice(0, 160);
+  };
+  async function lessonTool(threadId: string, projectId: string, { add, remove, query }: z.infer<typeof lessonSchema>) {
+    if (add) return { id: teams.addLesson(projectId, await authorOf(threadId), add) };
+    if (remove) { teams.removeLesson(projectId, remove); return { removed: remove }; }
+    return { lessons: teams.lessons(projectId, query) };
+  }
+  bb.agents.registerTool({ name: "treelanes_team", description: "The team of the current Setup Step: its members with status, the shared tasks and the talk. Any member can add or remove members while the step runs; the step's worker is the lead. With no input it reads the team.",
+    parameters: teamToolSchema,
+    async execute(input, context) { return JSON.stringify(await teamTool(context.threadId, input)); },
+  });
+  bb.agents.registerTool({ name: "treelanes_message", description: "Write to one or more team members, a group, lead, user, or all. The text reaches each reader's thread, also when it is idle, and wakes it.",
+    parameters: messageSchema,
+    async execute(input, context) { return JSON.stringify(await messageTool(context.threadId, input)); },
+  });
+  bb.agents.registerTool({ name: "treelanes_team_task", description: "Shared tasks of the team: create one (for a member, or open for any), claim, give, release, end or cancel it. A task with needs becomes ready when those tasks end; the board then wakes its member. To wait for others, create a task for yourself that needs theirs and end your turn.",
+    parameters: z.object({ change: teamTaskSchema }).strict(),
+    async execute({ change }, context) { return JSON.stringify(await teamTaskTool(context.threadId, change)); },
+  });
+  bb.agents.registerTool({ name: "treelanes_lesson", description: "Lessons of this project for later workers. Add one short fact that cost time to learn and that the repository does not say. Remove one that is wrong. With no input it reads them.",
+    parameters: lessonSchema,
+    async execute(input, context) { return JSON.stringify(await lessonTool(context.threadId, context.projectId, input)); },
+  });
+
   // The setup worker gets only the skills its instructions name; board threads get every skill in skills/.
   bb.agents.configure(context => setupAutomation.isPlanner(context.thread.id, context.thread.title) ? {
     tools: ["treelanes_reopen", "treelanes_apply_setup", "treelanes_catalog", "treelanes_get_context", "treelanes_playbooks"], skills: ["delivery", "ponytail"],
     instructions: "Use /delivery as the persistent task orchestrator. Follow the current assignment: submit setup or guide the existing child. The board owns dispatch and card moves; do not edit product code.",
   } : ({
-    tools: ["treelanes_reopen", "treelanes_move_card", "treelanes_get_context", "treelanes_set_task", "treelanes_complete_stage", "treelanes_start", "treelanes_catalog", "treelanes_playbooks", "treelanes_deliver", "treelanes_recover"],
+    tools: ["treelanes_reopen", "treelanes_move_card", "treelanes_get_context", "treelanes_set_task", "treelanes_complete_stage", "treelanes_start", "treelanes_catalog", "treelanes_playbooks", "treelanes_deliver", "treelanes_recover", "treelanes_team", "treelanes_message", "treelanes_team_task", "treelanes_lesson"],
     skills: [...PLUGIN_SKILLS],
     instructions:
       "For Git Worktree delivery, use /delivery. Honor explicit workflow opt-outs. New tasks use treelanes_deliver once per task, also when this worktree's card is Done; a new task while its pull request is still open needs its own worktree. Existing workers follow fresh board context. The board owns dispatch and card moves after checked receipts. Keep the Design Gate, saved authority and user stops. Use review for external /code-review and done only after a verified PR merge. To settle finished threads, run `bb treelanes settle <thread-id ...>`; archive is a different action, so use it only when the user says archive.",
@@ -2021,6 +2133,10 @@ export default async function plugin(bb: BbPluginApi) {
       { name: "apply-setup", summary: "Submit the assigned setup proposal", usage: "bb treelanes apply-setup '<json>'" },
       { name: "reopen", summary: "Reopen PR Watch in Design at the user's request", usage: `bb treelanes reopen '{"taskRevision":2,"reason":"User requested changed work"}'` },
       { name: "recover", summary: "Request bounded plan recovery", usage: `bb treelanes recover '{"reason":"...","nextAction":"..."}'` },
+      { name: "team", summary: "Read the team of the current step, or add and remove members", usage: `bb treelanes team ['{"add":[{"name":"tester","responsibility":"..."}]}']` },
+      { name: "message", summary: "Write to team members, a group, lead, user or all", usage: `bb treelanes message '{"to":["tester"],"text":"..."}'` },
+      { name: "team-task", summary: "Create, claim, give, release, end or cancel a shared task", usage: `bb treelanes team-task '{"action":"create","title":"...","for":"tester","needs":[1]}'` },
+      { name: "lesson", summary: "Read or save lessons of the project", usage: `bb treelanes lesson ['{"add":"..."}']` },
       { name: "start", summary: "Start the saved setup step once", usage: "bb treelanes start" },
       { name: "catalog", summary: "Read live setup choices", usage: "bb treelanes catalog [provider-id] [skill-query]" },
       { name: "playbooks", summary: "Read recent checked setups", usage: "bb treelanes playbooks [project-id]" },
@@ -2063,6 +2179,16 @@ export default async function plugin(bb: BbPluginApi) {
             const input = recoveryRequestSchema.parse(text.trimStart().startsWith("{") ? JSON.parse(text) : { reason: text });
             return requestPlanRecovery(threadId, input.reason, input.nextAction);
           })();
+        return { exitCode: 0, stdout: `${JSON.stringify(result)}\n` };
+      }
+      if (["team", "message", "team-task", "lesson"].includes(command)) {
+        if (!context.threadId) return { exitCode: 2, stderr: "Run this command in a thread of the team.\n" };
+        const threadId = context.threadId;
+        const input = JSON.parse(args.join(" ") || "{}");
+        const result = command === "team" ? await teamTool(threadId, teamToolSchema.parse(input))
+          : command === "message" ? await messageTool(threadId, messageSchema.parse(input))
+          : command === "team-task" ? await teamTaskTool(threadId, teamTaskSchema.parse(input))
+          : await lessonTool(threadId, (await bb.sdk.threads.get({ threadId })).projectId, lessonSchema.parse(input));
         return { exitCode: 0, stdout: `${JSON.stringify(result)}\n` };
       }
       if (command === "import") {
@@ -2158,11 +2284,24 @@ export default async function plugin(bb: BbPluginApi) {
   const publishThreadChange = ({ thread }: { thread: { id: string } }) => {
     bb.realtime.publish("board-changed", { threadId: thread.id });
   };
+  // Messages that waited for this thread go out when it runs again. Its status shows in the Team tab.
+  const tickTeams = async (thread: { id: string; environmentId?: string | null }) => {
+    for (const environmentId of teams.cardsOf(thread)) {
+      bb.realtime.publish("team-changed", { environmentId });
+      await teams.tick(environmentId).catch(error => bb.log.error(`Team of ${environmentId}: ${error instanceof Error ? error.message : String(error)}`));
+    }
+  };
   bb.events.on("thread.created", publishThreadChange);
-  bb.events.on("thread.active", publishThreadChange);
+  bb.events.on("thread.active", async ({ thread }) => { publishThreadChange({ thread }); await tickTeams(thread); });
   bb.events.on("thread.idle", async ({ thread, lastAssistantText }) => {
     publishThreadChange({ thread });
-    if (thread.environmentId && (setupAutomation.enabled(thread.environmentId) || blockedAttempt(thread.environmentId)?.evidence.nextAction ||
+    // The last member that goes idle can complete the step or leave its lead alone, so look at the card again.
+    const cards = teams.cardsOf(thread);
+    for (const environmentId of cards) {
+      bb.realtime.publish("team-changed", { environmentId });
+      await reconcileWorktrees({ environmentId });
+    }
+    if (thread.environmentId && !cards.includes(thread.environmentId) && (setupAutomation.enabled(thread.environmentId) || blockedAttempt(thread.environmentId)?.evidence.nextAction ||
         heldLaunch(thread.environmentId))) await reconcileWorktrees({ environmentId: thread.environmentId });
     if (!lastAssistantText) return;
     const completion = reportedCompletionTransition(lastAssistantText);
@@ -2178,7 +2317,8 @@ export default async function plugin(bb: BbPluginApi) {
   });
   bb.events.on("thread.failed", async ({ thread }) => {
     publishThreadChange({ thread });
-    if (thread.environmentId && setupAutomation.enabled(thread.environmentId)) await reconcileWorktrees();
+    const cards = teams.cardsOf(thread);
+    if (cards.length || (thread.environmentId && setupAutomation.enabled(thread.environmentId))) await reconcileWorktrees();
   });
   bb.events.on("thread.archived", publishThreadChange);
   bb.events.on("thread.deleted", publishThreadChange);

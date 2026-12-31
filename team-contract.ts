@@ -6,10 +6,12 @@ export const LEAD = "lead";
 export const USER = "user";
 export const ALL = "all";
 export const ORCHESTRATOR = "orchestrator";
-const RESERVED = [LEAD, USER, ALL, ORCHESTRATOR];
+/** The sender of notices that no member wrote, such as a task that became ready. */
+export const BOARD = "board";
+const RESERVED = [LEAD, USER, ALL, ORCHESTRATOR, BOARD];
 
 const nameSchema = z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9_-]{0,31}$/, "Use a lower-case name of at most 32 letters, digits, - or _.");
-export const memberNameSchema = nameSchema.refine(name => !RESERVED.includes(name), "lead, user, all and orchestrator are reserved names.");
+export const memberNameSchema = nameSchema.refine(name => !RESERVED.includes(name), "lead, user, all, orchestrator and board are reserved names.");
 const groupsSchema = z.array(memberNameSchema).max(16);
 const textSchema = z.string().trim().min(1).max(16_000);
 
@@ -114,6 +116,8 @@ export const cardTeamSchema = z.object({
   members: z.number(), working: z.number(),
   /** The lead is idle while a member works. This is normal, not a fault. */
   waitingForTeam: z.boolean(),
+  /** The members' threads, without the lead. */
+  memberThreads: z.array(z.string()),
 }).nullable();
 
 const card = { environmentId: z.string().min(1) };
