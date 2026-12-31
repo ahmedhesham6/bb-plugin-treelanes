@@ -399,4 +399,25 @@ describe("the end of a team step", () => {
     await expect(t.tool(reader.id, "message", { to: ["lead"], text: "Late" })).rejects.toThrow(/ended/);
     expect((await t.view()).canStart).toBe(false);
   });
+  it("keeps delivering when a failed member has no retry request", async () => {
+    const t = await teamCard(pair);
+    const coder = t.thread("coder");
+    (coder as { status: string }).status = "error";
+    t.fail.send = 1;
+    await t.tool(t.lead().id, "message", { to: ["tester"], text: "Check" });
+    await t.reconcile();
+    expect(t.sentTo(t.thread("tester").id)).toEqual([expect.stringContaining("Check")]);
+    expect(t.sentTo(t.lead().id)).toEqual([expect.stringContaining("coder")]);
+  });
+
+  it("shows an archived member as failed and tells the lead once", async () => {
+    const t = await teamCard(pair);
+    const coder = t.thread("coder");
+    coder.status = "idle";
+    coder.archivedAt = Date.now();
+    await t.reconcile();
+    await t.reconcile();
+    expect((await t.view()).members[1]?.status).toBe("failed");
+    expect(t.sentTo(t.lead().id)).toEqual([expect.stringMatching(/coder.*archived/)]);
+  });
 });

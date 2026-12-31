@@ -10,7 +10,7 @@ import {
 type Db = ReturnType<BbPluginApi["storage"]["database"]>;
 type Sdk = BbPluginApi["sdk"];
 type Thread = Awaited<ReturnType<Sdk["threads"]["get"]>>;
-type ListedThread = { id: string; environmentId: string | null; title?: string | null; status: string; hasPendingInteraction?: boolean;
+type ListedThread = { id: string; archivedAt?: number | null; deletedAt?: number | null; environmentId: string | null; title?: string | null; status: string; hasPendingInteraction?: boolean;
   activity?: { activeWorkflowCount: number; activeBackgroundAgentCount: number; activeBackgroundCommandCount: number; activePlanModeCount: number } };
 
 /** The step a card works on now. A team belongs to one of these and ends with it. */
@@ -530,7 +530,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     return known;
   }
   function threadStatus(thread: ListedThread | undefined): TeamMemberView["status"] {
-    if (!thread || thread.status === "error") return "failed";
+    if (!thread || thread.archivedAt || thread.deletedAt || thread.status === "error") return "failed";
     if (thread.hasPendingInteraction) return "waiting-for-input";
     return holdsDispatch(thread) ? "working" : "idle";
   }
@@ -634,18 +634,22 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     if (!team) return;
     await startMembers(team, options.force);
     const threads = await threadsOf(team, options.listed);
+    if (hooks.disposed() || !isCurrent(team)) return;
     for (const member of membersOf(team)) {
       const thread = member.thread_id ? threads.get(member.thread_id) : undefined;
       let problem = member.status === "failed" ? `did not start: ${member.error}` : null;
-      if (thread?.status === "error" && thread.environmentId && options.retry) {
+      if (thread?.archivedAt || thread?.deletedAt) problem = "has an archived or deleted thread.";
+      else if (thread?.status === "error" && thread.environmentId && options.retry) {
         const assignment = `member:${member.id}`;
         await hooks.retryThread(thread.id, thread.environmentId, assignment, () => isCurrent(team) && !hooks.step(environmentId)?.paused &&
-          membersOf(team).some(row => row.id === member.id), options.force);
+          stillJoined.get(member.id) !== undefined, options.force).catch(error => {
+          problem = `could not retry its failed turn: ${errorText(error)}`;
+        });
+        if (hooks.disposed() || !isCurrent(team)) return;
         const state = hooks.retryState(thread.id, assignment);
         if (state?.status === "blocked") problem = "failed and its retries ended. Read its thread, then give its work to another member or start a new one.";
       } else if (thread && thread.status !== "error" && member.told_lead && member.status === "started") db.prepare("UPDATE team_members SET told_lead = 0 WHERE id = ?").run(member.id);
-      if (problem && !member.told_lead) {
-        db.prepare("UPDATE team_members SET told_lead = 1 WHERE id = ?").run(member.id);
+      if (problem && db.prepare("UPDATE team_members SET told_lead = 1 WHERE id = ? AND told_lead = 0 AND left_at IS NULL").run(member.id).changes) {
         post(team, BOARD, [LEAD], [LEAD], `Member ${member.name} ${problem}`);
         changed(environmentId);
       }
