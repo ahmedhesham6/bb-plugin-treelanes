@@ -1,5 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { holdsDispatch } from "./dispatch";
+import { holdsDispatch, isGone } from "./dispatch";
 import { parallelGroup, type SetupPlan, type SetupStep } from "./setup-plan";
 import { captureWorkspace, completionEvidenceSchema, type CompletionEvidence, type TaskContext } from "./stage-evidence";
 import type { createStageContinuation } from "./stage-continuation";
@@ -114,7 +114,7 @@ export function createParallelSteps(bb: BbPluginApi, db: Db, hooks: {
       const orphan = threads.find(thread => thread.environmentId === environmentId && thread.title === title);
       if (orphan) await started(environmentId, current!.card, step.id, orphan.id);
     }
-    if (current) await join(environmentId);
+    await join(environmentId);
   }
 
   async function launch(environmentId: string, card: Card, step: SetupStep, explicit: boolean, open: Thread[]) {
@@ -231,7 +231,7 @@ export function createParallelSteps(bb: BbPluginApi, db: Db, hooks: {
   /** True while the worker runs, has input that waits, or has a failed turn that needs a retry. A deleted thread does none of these. */
   async function busy(threadId: string) {
     const worker = await bb.sdk.threads.get({ threadId }).catch(error => {
-      if (/\b404\b/.test(String(error))) return null;
+      if (isGone(error)) return null;
       throw error;
     });
     if (!worker) return false;
@@ -277,7 +277,7 @@ export function createParallelSteps(bb: BbPluginApi, db: Db, hooks: {
       const wake = `${prefix}${card.revision}:${digest}`;
       await hooks.continuation.resume(threadId, environmentId, card.stage, wake, same, false,
         `${change} after your receipt for step ${JSON.stringify(step.id)}, so that receipt is stale. Read fresh treelanes_get_context, check what changed against your step, rerun the affected checks, and submit a new receipt with their actual results.`)
-        .catch(error => { if (!/\b404\b/.test(String(error))) throw error; });
+        .catch(error => { if (!isGone(error)) throw error; });
       // The board never sends twice for one change, so a send with an unknown result needs a person.
       const sent = hooks.continuation.read(wake);
       if (sent?.status === "uncertain" && same()) problem(`${change} after this step's receipt. The message to its worker has an unknown result, so ask it to check the change: ${sent.error}`);

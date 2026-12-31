@@ -536,6 +536,7 @@ export default async function plugin(bb: BbPluginApi) {
       if (readWorktreeState.get(environmentId)) await currentContext(threadId, false);
       return environmentId;
     },
+    ledBy: threadId => (db.prepare("SELECT environment_id AS id FROM worktree_cards WHERE owner_thread_id = ?").all(threadId) as { id: string }[]).map(row => row.id),
     orchestrator: environmentId => setupAutomation.orchestrator(environmentId),
     leadExecution(environmentId) {
       const state = readWorktreeState.get(environmentId) as WorktreeStateRow | undefined;
@@ -544,6 +545,7 @@ export default async function plugin(bb: BbPluginApi) {
     listThreads: (projectId, archived) => listThreads(projectId, archived),
     retryThread: threadRetry.retry,
     retryState: threadRetry.read,
+    autoRetry: async () => (await settings.get()).autoAdvanceImplementation,
     disposed: () => disposed,
   });
   const setupAutomation = createSetupAutomation(bb, db, {
@@ -571,7 +573,7 @@ export default async function plugin(bb: BbPluginApi) {
         .run(request.environment_id, state.stage, state.updated_at);
       db.prepare("UPDATE worktree_cards SET updated_at = ?, active_step_id = ?, owner_thread_id = NULL WHERE environment_id = ?")
         .run(version, activeId, request.environment_id);
-      if (request.kind === "recovery") teams.follow(request.environment_id, state.updated_at, version);
+      teams.follow(request.environment_id, state.updated_at, version);
       addPendingStageThreadLaunch.run(request.environment_id, state.stage, version);
       addWorktreeHistory.run(request.environment_id, state.stage, request.kind === "initial" ? "Automatic setup accepted" : "Bounded plan recovery accepted", "automation", version);
     },
@@ -917,6 +919,9 @@ export default async function plugin(bb: BbPluginApi) {
       const liveWorker = await findLiveStageWorker(environmentId, old.stage as StageId) ?? await parallel.liveWorker(environmentId);
       if (liveWorker) throw new Error("A stage worker is still running. Stop it before changing its stage.");
     }
+    if (old && old.stage !== stage && source !== "automation" && (await teams.working(environmentId)).length) {
+      throw new Error("The team is still working. Wait for its members before you change the stage.");
+    }
     const mergedPr = stage === "done" ? await requireMergedPullRequest(environmentId, pullRequest) : null;
     if (mergedPr && (await teams.working(environmentId)).length) throw new Error("The team is still working. Wait before moving the card to Done.");
     const setup = taskFor(environmentId).task?.setup;
@@ -1022,8 +1027,8 @@ export default async function plugin(bb: BbPluginApi) {
         worktree.environmentId,
         saved.stage,
       );
-      if (saved.owner_thread_id !== threadId && (await teams.working(worktree.environmentId)).length) {
-        return { ...worktree, stage: saved.stage, blockedReason: `The team of ${stageLabel(saved.stage)} is still working. Only its lead can move this Worktree Card now.` };
+      if ((await teams.working(worktree.environmentId)).length) {
+        return { ...worktree, stage: saved.stage, blockedReason: `The team of ${stageLabel(saved.stage)} is still working. Wait for its members before you move this Worktree Card.` };
       }
       if (liveWorker && liveWorker.id !== threadId) {
         return {
@@ -1603,7 +1608,14 @@ export default async function plugin(bb: BbPluginApi) {
       const group = inGroup && !await helpersWork(environmentId) ? await parallel.settle(environmentId) : null;
       if (inGroup && !group) return;
       if ((group?.digest ?? await captureWorkspace(bb.sdk, environmentId)) !== evidence.workspaceDigest) {
-        recordProblem("Files changed after completion evidence was recorded. Rerun the required checks."); return;
+        recordProblem("Files changed after completion evidence was recorded. Rerun the required checks.");
+        // A member can change files after an early receipt. Only the lead can then report again.
+        if (teams.threadIds(environmentId).length && !(await teams.working(environmentId)).length) await stageContinuation.resume(threadId, environmentId, state.stage,
+          `stale:${environmentId}:${state.updated_at}:${row.task_revision}:${teams.lastMessage(environmentId)}`, () => {
+            const latest = readWorktreeState.get(environmentId) as WorktreeStateRow | undefined;
+            return latest?.updated_at === state.updated_at && latest.owner_thread_id === threadId && !paused(environmentId) && !blockedAttempt(environmentId);
+          }, false, "Files changed after your receipt, so that receipt is stale. Read fresh treelanes_get_context, check the change, rerun the affected checks and submit a new receipt with their actual results.");
+        return;
       }
       // A member can start while the board reads the files.
       if ((await teams.working(environmentId)).length) return;
@@ -1763,7 +1775,7 @@ export default async function plugin(bb: BbPluginApi) {
         if (config.autoAdvanceImplementation && state.owner_thread_id && ["tdd", "quality", "simplify"].includes(state.stage) &&
             (prDelivery(saved.task) || teams.threadIds(card.environmentId).length) && !readResult.get(card.environmentId, state.updated_at)) {
           await stageContinuation.resume(state.owner_thread_id, card.environmentId, state.stage,
-            `${card.environmentId}:${state.updated_at}:${saved.revision}`, () => {
+            `${card.environmentId}:${state.updated_at}:${saved.revision}${teams.threadIds(card.environmentId).length ? `:${teams.lastMessage(card.environmentId)}` : ""}`, () => {
               const latest = readWorktreeState.get(card.environmentId) as WorktreeStateRow | undefined;
               return latest?.updated_at === state.updated_at && latest.owner_thread_id === state.owner_thread_id &&
                 taskFor(card.environmentId).revision === saved.revision && !paused(card.environmentId) &&
@@ -2193,12 +2205,14 @@ export default async function plugin(bb: BbPluginApi) {
     }
     return teams.agentView(threadId, read, environmentId);
   }
-  async function messageTool(threadId: string, message: z.infer<typeof messageSchema>) {
-    const self = await teams.memberCaller(threadId);
+  const cardChoice = { environmentId: z.string().trim().max(128).optional().describe("The team's worktree ID. Only for a thread in more than one team.") };
+  const messageToolSchema = messageSchema.extend(cardChoice);
+  async function messageTool(threadId: string, { environmentId, ...message }: z.infer<typeof messageToolSchema>) {
+    const self = await teams.memberCaller(threadId, environmentId);
     return teams.send(self.environmentId, self.name, message);
   }
-  async function teamTaskTool(threadId: string, change: z.infer<typeof teamTaskSchema>) {
-    const self = await teams.memberCaller(threadId);
+  async function teamTaskTool(threadId: string, change: z.infer<typeof teamTaskSchema>, environmentId?: string) {
+    const self = await teams.memberCaller(threadId, environmentId);
     return teams.changeTask(self.environmentId, self.name, change);
   }
   bb.agents.registerTool({ name: "treelanes_team", description: "The team of the current Setup Step: its members with status, the shared tasks and the talk. Any member can add or remove members while the step runs; the step's worker is the lead. With no input it reads the team.",
@@ -2206,12 +2220,12 @@ export default async function plugin(bb: BbPluginApi) {
     async execute(input, context) { return JSON.stringify(await teamTool(context.threadId, input)); },
   });
   bb.agents.registerTool({ name: "treelanes_message", description: "Write to one or more team members, a group, lead, user, or all. The text reaches each reader's thread, also when it is idle, and wakes it.",
-    parameters: messageSchema,
+    parameters: messageToolSchema,
     async execute(input, context) { return JSON.stringify(await messageTool(context.threadId, input)); },
   });
   bb.agents.registerTool({ name: "treelanes_team_task", description: "Shared tasks of the team: create one (for a member, or open for any), claim, give, release, end or cancel it. A task with needs becomes ready when those tasks end; the board then wakes its member. To wait for others, create a task for yourself that needs theirs and end your turn.",
-    parameters: z.object({ change: teamTaskSchema }).strict(),
-    async execute({ change }, context) { return JSON.stringify(await teamTaskTool(context.threadId, change)); },
+    parameters: z.object({ change: teamTaskSchema, ...cardChoice }).strict(),
+    async execute({ change, environmentId }, context) { return JSON.stringify(await teamTaskTool(context.threadId, change, environmentId)); },
   });
 
   // The setup worker gets only the skills its instructions name; board threads get every skill in skills/.
@@ -2281,9 +2295,10 @@ export default async function plugin(bb: BbPluginApi) {
         if (!context.threadId) return { exitCode: 2, stderr: "Run this command in a thread of the team.\n" };
         const threadId = context.threadId;
         const input = JSON.parse(args.join(" ") || "{}");
+        const { environmentId, ...change } = input;
         const result = command === "team" ? await teamTool(threadId, teamToolSchema.parse(input))
-          : command === "message" ? await messageTool(threadId, messageSchema.parse(input))
-          : await teamTaskTool(threadId, teamTaskSchema.parse(input));
+          : command === "message" ? await messageTool(threadId, messageToolSchema.parse(input))
+          : await teamTaskTool(threadId, teamTaskSchema.parse(change), cardChoice.environmentId.parse(environmentId));
         return { exitCode: 0, stdout: `${JSON.stringify(result)}\n` };
       }
       if (command === "import") {
