@@ -40,7 +40,8 @@ const hasReceipt = (row: Row | undefined): row is Row & { task_revision: number;
 const START_LEASE_MS = 120_000;
 const MAX_ATTEMPTS = 3;
 // Workers that keep changing files after each other's receipts must stop at some point.
-const MAX_WAKES = 10;
+/** How often the board wakes the worker of one step visit for the same reason. */
+export const MAX_WAKES = 10;
 
 export function createParallelSteps(bb: BbPluginApi, db: Db, hooks: {
   card(environmentId: string): Card | null;

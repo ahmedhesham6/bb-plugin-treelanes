@@ -467,7 +467,7 @@ export function ThreadInbox({
               const selected = gs.some((g) =>
                 holdsSelection(g),
               );
-              const open = !!openShelves[shelf] || selected;
+              const open = !!openShelves[shelf] || selected || found(gs);
               return (
                 gs.length > 0 && (
                   <section

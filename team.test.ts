@@ -874,3 +874,143 @@ describe("failures around a team", () => {
     expect(t.sentTo(tester.id)).toHaveLength(1);
   });
 });
+
+/** Gives the thread a finished turn of its own, as bb does for each turn. */
+const endTurn = (t: Awaited<ReturnType<typeof teamCard>>, id: string, turn: number) =>
+  t.lastEvent.set(id, { id: `turn-${turn}`, type: "turn/completed", createdAt: Date.now(), data: { status: "completed" } } as never);
+
+describe("a team that waits", () => {
+  it("wakes a lead that only writes to the user two times, not without end", async () => {
+    const t = await teamCard(one);
+    const lead = t.lead().id;
+    await t.idle(t.thread("coder").id);
+    for (let turn = 1; turn <= 5; turn++) {
+      await t.tool(lead, "message", { to: ["user"], text: `I wait for your decision (${turn})` });
+      endTurn(t, lead, turn);
+      await t.idle(lead);
+    }
+    expect(t.sentTo(lead)).toHaveLength(2);
+  });
+
+  it("wakes the lead at most ten times when the team talks but no receipt comes", async () => {
+    const t = await teamCard(one);
+    const [coder, lead] = [t.thread("coder").id, t.lead().id];
+    for (let turn = 1; turn <= 14; turn++) {
+      endTurn(t, lead, turn);
+      t.lead().status = "idle";
+      await t.idle(coder);
+      await t.tool(lead, "message", { to: ["coder"], text: `round ${turn}` });
+    }
+    expect(t.sentTo(lead)).toHaveLength(10);
+  });
+
+  it("wakes the lead for each change of files after its receipt", async () => {
+    const t = await teamCard(one);
+    const lead = t.lead().id;
+    await t.idle(t.thread("coder").id);
+    for (let turn = 1; turn <= 4; turn++) {
+      t.lead().status = "active";
+      await t.receipt(lead);
+      t.snapshot.files.set("src/file.ts", { content: `change ${turn}` });
+      endTurn(t, lead, turn);
+      await t.idle(lead);
+      expect(t.sentTo(lead)).toHaveLength(turn);
+    }
+  });
+
+  it("uses one try of a burst for one failed send", async () => {
+    const t = await teamCard(pair);
+    const [coder, tester] = [t.thread("coder").id, t.thread("tester").id];
+    let tries = 0, release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    t.harness.sdk.stub("threads.send", async ({ threadId }: { threadId: string }) => {
+      if (threadId === tester) { tries++; await gate; throw new Error("Request timed out"); }
+      return { ok: true };
+    });
+    const all = [t.tool(coder, "message", { to: ["tester"], text: "Run the tests" })];
+    await vi.waitFor(() => expect(tries).toBe(1));
+    for (let i = 0; i < 5; i++) all.push(t.tool(coder, "message", { to: ["tester"], text: `Note ${i}` }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    release();
+    await Promise.all(all);
+    expect(tries).toBe(1);
+    expect((await t.view()).messages.flatMap(message => message.failedFor)).toEqual([]);
+  });
+
+  it.each(["did not start", "archived", "left"])("tells the sender when its reader is gone: %s", async how => {
+    const t = await teamCard(pair);
+    const coder = t.thread("coder").id;
+    if (how === "did not start") {
+      t.fail.spawn = "refused";
+      await t.tool(t.lead().id, "team", { add: [{ name: "helper", responsibility: "Help" }] });
+    }
+    const reader = how === "did not start" ? "helper" : "tester";
+    if (how === "archived") Object.assign(t.thread("tester"), { archivedAt: 1 });
+    if (how === "left") t.fail.send = 1;
+    await t.tool(coder, "message", { to: [reader], text: "Which API do I use?" });
+    if (how === "left") await t.tool(t.lead().id, "team", { remove: "tester" });
+    if (how === "did not start") for (let i = 0; i < 4; i++) await t.force();
+    await vi.waitFor(() => expect(t.sentTo(coder)).toEqual([expect.stringContaining(`did not reach ${reader}`)]));
+  });
+
+  it.each(["no turn to retry", "the retry was dropped"])("moves the card after it told the lead that a member cannot go on: %s", async how => {
+    const t = await teamCard(one);
+    const lead = t.lead().id;
+    t.harness.sdk.stub("threads.retry", async () => ({ ok: true }) as never);
+    const coder = t.thread("coder") as { id: string; status: string };
+    coder.status = "error";
+    t.lastEvent.set(coder.id, (how === "no turn to retry" ? { type: "system/error", data: {} } : { type: "client/turn/requested", data: { requestId: "first" } }) as never);
+    await t.harness.behavior.emitThreadEvent("thread.failed", { thread: coder } as never);
+    t.lastEvent.delete(lead);
+    await t.receipt(lead);
+    await t.idle(lead);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_600_000 });
+    try { await t.force(); } finally { vi.useRealTimers(); }
+    expect(t.sentTo(lead)).toHaveLength(1);
+    await t.idle(lead);
+    expect(t.stage()).toBe("quality");
+  });
+
+  it("does not report a retry that ran for a long time and then failed as lost", async () => {
+    const t = await teamCard(one);
+    let retries = 0;
+    t.harness.sdk.stub("threads.retry", async () => { retries++; (t.thread("coder") as { status: string }).status = "active"; return { ok: true } as never; });
+    await t.receipt(t.lead().id);
+    await t.idle(t.lead().id);
+    await failTurn(t, "coder", "first");
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_600_000 });
+    try { await failTurn(t, "coder", "second"); } finally { vi.useRealTimers(); }
+    expect([retries, t.stage(), t.sentTo(t.lead().id)]).toEqual([2, "tdd", []]);
+  });
+
+  it("lets the user move a paused card with a message and a member that wait", async () => {
+    const t = await teamCard(undefined, { bare: true });
+    await t.rpc("moveCard", { stage: "tdd" });
+    await t.tool("root", "get_context");
+    const execution = { providerId: "codex", model: "small", reasoningLevel: "low" };
+    await t.tool("root", "team", { add: [{ name: "coder", responsibility: "Code", ...execution }] });
+    t.threads[0]!.status = "idle";
+    await t.cli("root", ["pause", "env"]);
+    await t.tool(t.thread("coder").id, "message", { to: ["lead"], text: "Done" });
+    await t.tool(t.thread("coder").id, "team", { add: [{ name: "helper", responsibility: "Help", ...execution }] });
+    await expect(t.rpc("moveCard", { stage: "quality" })).rejects.toThrow(/still working/); // The coder's turn still runs.
+    t.thread("coder").status = "idle";
+    await t.rpc("moveCard", { stage: "quality" });
+    expect(t.stage()).toBe("quality");
+  });
+
+  it("names the thread of a removed member whose start had no answer", async () => {
+    const t = await teamCard(undefined);
+    t.fail.spawn = "lost";
+    await t.tool(t.lead().id, "team", { add: [{ name: "coder", responsibility: "Code" }] });
+    expect((await t.tool(t.lead().id, "team", { remove: "coder" })).note).toContain(t.thread("coder").id);
+  });
+
+  it("does not call a thread a member of the card after it only joined and left", async () => {
+    const t = await teamCard(one);
+    await t.rpc("addTeamMembers", { members: [{ name: "advisor", responsibility: "Look", threadId: "root" }] });
+    await t.rpc("removeTeamMember", { name: "advisor" });
+    const card = (await t.harness.behavior.callRpc("getBoard", { projectId: null }) as { cards: { threads: { id: string; isMember: boolean }[] }[] }).cards[0]!;
+    expect(card.threads.find(thread => thread.id === "root")!.isMember).toBe(false);
+  });
+});

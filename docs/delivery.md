@@ -155,8 +155,9 @@ rules. Workers learn their part from
 - After a failed send the reader's messages wait together, 30 seconds longer
   after each try. Before the next send the board looks in the reader's thread,
   so a message whose reply was lost arrives once. After five failed sends, or
-  when the thread is archived or deleted, the Team tab shows the message as
-  failed. After five failed sends the sender gets a message about it too.
+  when the thread did not start or is archived or deleted, or the member left,
+  the Team tab shows the message as failed and the sender gets a message about
+  it.
 - A thread in more than one team says which team it means with `environmentId`.
 - A member start gets three attempts. The board first looks for a thread that a
   lost response left. A failed turn of a member or of the lead gets the
@@ -165,9 +166,10 @@ rules. Workers learn their part from
 - While a member starts, works, waits for the user or waits for a retry, the card
   does not move, also not by the user or the lead, and an idle lead is not a
   fault. When no member works and no receipt exists, the lead gets the usual
-  bounded continuation. New messages in the team start its count again.
+  bounded continuation. A new message to a thread of the team
+  starts its count again, up to ten in one step.
 - When a member changes files after the lead's receipt, the board wakes the lead
-  to check them and submit a new receipt.
+  to check them and submit a new receipt, at most ten times.
 - Plan Recovery keeps the team of the active step. Every other step change ends
   the team; its talk stays readable.
 

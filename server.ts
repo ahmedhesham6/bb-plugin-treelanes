@@ -24,7 +24,7 @@ import { sidebar, sidebarMigrations } from "./sidebar/server";
 import { importMigration, importOldData } from "./import-data";
 import { cardTeamSchema, memberNameSchema, messageSchema, newMemberSchema, teamRpc, teamTaskSchema, USER } from "./team-contract";
 import { createTeams, teamMigration } from "./team";
-import { createParallelSteps, parallelStepsMigration, type ParallelLaunch } from "./parallel-steps";
+import { createParallelSteps, MAX_WAKES, parallelStepsMigration, type ParallelLaunch } from "./parallel-steps";
 import { choicesSchema, type Choices, liveCatalog, requireStepChoices, requireTemplateStepChoices, stepChoices, taskMapLayout, taskMapMigration, taskMapStore } from "./task-map";
 import {
   DEFAULT_STAGE,
@@ -1610,8 +1610,8 @@ export default async function plugin(bb: BbPluginApi) {
       if ((group?.digest ?? await captureWorkspace(bb.sdk, environmentId)) !== evidence.workspaceDigest) {
         recordProblem("Files changed after completion evidence was recorded. Rerun the required checks.");
         // A member can change files after an early receipt. Only the lead can then report again.
-        if (teams.threadIds(environmentId).length && !(await teams.working(environmentId)).length) await stageContinuation.resume(threadId, environmentId, state.stage,
-          `stale:${environmentId}:${state.updated_at}:${row.task_revision}:${teams.lastMessage(environmentId)}`, () => {
+        if (teams.threadIds(environmentId).length && stageContinuation.count(`stale:${environmentId}:${state.updated_at}:`) < MAX_WAKES && !(await teams.working(environmentId)).length) await stageContinuation.resume(threadId, environmentId, state.stage,
+          `stale:${environmentId}:${state.updated_at}:${row.task_revision}:${evidence.workspaceDigest}`, () => {
             const latest = readWorktreeState.get(environmentId) as WorktreeStateRow | undefined;
             return latest?.updated_at === state.updated_at && latest.owner_thread_id === threadId && !paused(environmentId) && !blockedAttempt(environmentId);
           }, false, "Files changed after your receipt, so that receipt is stale. Read fresh treelanes_get_context, check the change, rerun the affected checks and submit a new receipt with their actual results.");
@@ -1773,7 +1773,7 @@ export default async function plugin(bb: BbPluginApi) {
         if (current.updated_at !== state.updated_at) continue;
         const saved = taskFor(card.environmentId);
         if (config.autoAdvanceImplementation && state.owner_thread_id && ["tdd", "quality", "simplify"].includes(state.stage) &&
-            (prDelivery(saved.task) || teams.threadIds(card.environmentId).length) && !readResult.get(card.environmentId, state.updated_at)) {
+            (prDelivery(saved.task) || teams.threadIds(card.environmentId).length) && stageContinuation.count(`${card.environmentId}:${state.updated_at}:`) < MAX_WAKES && !readResult.get(card.environmentId, state.updated_at)) {
           await stageContinuation.resume(state.owner_thread_id, card.environmentId, state.stage,
             `${card.environmentId}:${state.updated_at}:${saved.revision}${teams.threadIds(card.environmentId).length ? `:${teams.lastMessage(card.environmentId)}` : ""}`, () => {
               const latest = readWorktreeState.get(card.environmentId) as WorktreeStateRow | undefined;

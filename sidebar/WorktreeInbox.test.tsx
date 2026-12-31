@@ -571,3 +571,12 @@ it("folds a team below its lead, opens it on selection, and nests a worktree tha
   fireEvent.click(await screen.findByRole("menuitem", { name: "Settle all threads in this worktree" }));
   await waitFor(() => expect(view.rpcCalls).toContainEqual({ method: "settle", input: { threadId: "side", includeWorktree: true } }));
 });
+it("opens the Settled shelf when a search finds a thread on it", async () => {
+  const row = (threadId: string) => ({ threadId, settledAt: 5, snoozedUntil: null, snoozedAt: null });
+  renderSlot(slot, { ...props, activeThreadId: null, searchQuery: "checkout" }, {
+    sidebarThreads: { status: "ready", projects: [project("project", "Project")], threads: [
+      fixture("other", "one"), fixture("old", "two", { title: "Checkout bug" })] },
+    rpc: { listGroups: () => ({ mains: [], preferred: [], order: [] }), listOrder: () => ({ rows: [] }), listLifecycle: () => ({ rows: [row("old")] }), saveMain: () => ({ ok: true }) },
+  });
+  await screen.findByRole("link", { name: "Checkout bug" });
+});
