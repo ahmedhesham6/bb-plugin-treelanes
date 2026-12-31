@@ -145,7 +145,7 @@ export async function createBoard(options: {
     stage: string; stageUpdatedAt: number; taskRevision: number; workspaceDigest: string; requiredChecks: string[];
     ownerThreadId: string | null; activeStep: { id: string } | null; task: Record<string, unknown> | null };
 
-  type Step = { id: string; title: string; stage: string; instructions: string; checks: string[]; skills?: string[] };
+  type Step = { id: string; title: string; stage: string; instructions: string; checks: string[]; skills?: string[]; team?: { name: string; responsibility: string }[] };
   /** Drives the real board from delivery to the named Setup Step. Returns the worker thread and the prompt the board sent to it. */
   async function toStep(stepId: string, task: Record<string, unknown>, steps?: Step[], evidence: Record<string, string> = {}) {
     const { kindTemplate } = await import(/* @vite-ignore */ pathToFileURL(join(variantDir, "task-kinds.ts")).href);
@@ -160,7 +160,7 @@ export async function createBoard(options: {
     await harness.behavior.emitThreadEvent("thread.idle", { thread: planner, lastAssistantText: "Plan saved." } as never);
     await harness.behavior.runSchedule("reconcile-worktrees");
     for (const step of plan) {
-      const spawn = spawns.at(-1)!;
+      const spawn = spawns.findLast(row => String(row.title).startsWith("Workflow "))!; // Team Members start after the step's worker.
       if (step.id === stepId) { calls.length = 0; byId(spawn.threadId).status = "active"; return { threadId: spawn.threadId, prompt: spawn.prompt }; }
       const now = await context(spawn.threadId);
       await must("treelanes_complete_stage", { stage: now.stage, stageUpdatedAt: now.stageUpdatedAt, taskRevision: now.taskRevision, workspaceDigest: now.workspaceDigest,
