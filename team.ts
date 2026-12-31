@@ -657,10 +657,11 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   async function view(environmentId: string, options: { teamId?: number; beforeMessage?: number; with?: string } = {}): Promise<TeamView> {
     const now = current(environmentId);
     const all = db.prepare("SELECT * FROM teams WHERE environment_id = ? ORDER BY id DESC").all(environmentId) as TeamRow[];
-    const team = options.teamId ? all.find(row => row.id === options.teamId) ?? null : now?.team ?? null;
+    const canStart = Boolean(now && TEAM_STAGES.includes(now.step.stage));
+    // When the step cannot take a team, the newest team is what there is to read.
+    const team = (options.teamId ? all.find(row => row.id === options.teamId) : now?.team ?? (canStart ? null : all[0])) ?? null;
     if (options.teamId && !team) throw new Error("This card has no such team.");
     const projectId = team?.project_id ?? all[0]?.project_id ?? (await bb.sdk.environments.get({ environmentId })).projectId;
-    const canStart = Boolean(now && TEAM_STAGES.includes(now.step.stage));
     return { environmentId, team: team && { id: team.id, title: team.title, stage: team.stage, current: team.id === now?.team?.id },
       earlier: all.filter(row => row.id !== now?.team?.id).map(({ id, title, stage }) => ({ id, title, stage })), canStart, paused: now?.step.paused ?? false,
       members: team ? views(team, await threadsOf(team)) : [], ...(team ? messageViews(team, options) : { messages: [], hasOlder: false }),

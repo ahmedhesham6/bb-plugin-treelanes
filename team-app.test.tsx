@@ -250,7 +250,7 @@ describe("Team tab: members and tasks", () => {
     const earlier = [{ id: 1, title: "Build the API", stage: "tdd" }];
     const { slot } = await open(() => (input: any) => input.teamId
       ? teamView({ team: { id: 1, title: "Build the API", stage: "tdd", current: false }, earlier })
-      : teamView({ team: null, earlier, canStart: false, members: [], messages: [] }));
+      : teamView({ team: null, earlier, members: [], messages: [] }));
     fireEvent.change(slot.getByRole("combobox", { name: "Team to show" }), { target: { value: "1" } });
     await slot.findByText("Text 1");
     expect(slot.queryByRole("textbox", { name: "Message to the team" })).toBeNull();
@@ -259,6 +259,15 @@ describe("Team tab: members and tasks", () => {
     expect(slot.queryByRole("button", { name: "Add" })).toBeNull();
     fireEvent.click(slot.getByRole("button", { name: /^bo/ }));
     expect(slot.queryByRole("button", { name: "Remove" })).toBeNull();
+    slot.lifecycle.unmount();
+  });
+
+  it("opens the newest team when the card has no step that can take one", async () => {
+    const { slot } = await open(() => () => teamView({ team: { id: 2, title: "Review", stage: "quality", current: false }, canStart: false,
+      earlier: [{ id: 2, title: "Review", stage: "quality" }, { id: 1, title: "Build the API", stage: "tdd" }] }));
+    await slot.findByText("Text 1");
+    expect((slot.getByRole("combobox", { name: "Team to show" }) as HTMLSelectElement).value).toBe("2");
+    expect(slot.queryByRole("option", { name: "This step" })).toBeNull();
     slot.lifecycle.unmount();
   });
 });

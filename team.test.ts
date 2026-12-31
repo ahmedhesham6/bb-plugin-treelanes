@@ -396,7 +396,10 @@ describe("the end of a team step", () => {
     await t.idle(lead.id);
     expect((await t.tool(lead.id, "get_context")).setupComplete).toBe(true);
     await expect(t.tool(reader.id, "message", { to: ["lead"], text: "Late" })).rejects.toThrow(/ended/);
-    expect((await t.view()).canStart).toBe(false);
+    const after = await t.view();
+    expect(after.canStart).toBe(false);
+    expect(after.team).toMatchObject({ id: after.earlier[0]!.id, current: false });
+    expect(after.members.map(member => member.name)).toContain("reader");
   });
   it("keeps delivering when a failed member has no retry request", async () => {
     const t = await teamCard(pair);
@@ -457,7 +460,7 @@ describe("changes to the Task Setup", () => {
     await t.idle(guest.id);
     await reopen();
     expect(t.stage()).toBe("design");
-    expect((await t.view()).team).toBeNull();
+    expect((await t.view()).team?.current).not.toBe(true);
     await expect(t.tool(guest.id, "message", { to: ["lead"], text: "Late" })).rejects.toThrow(/ended/);
   });
 
@@ -473,7 +476,7 @@ describe("changes to the Task Setup", () => {
     expect(t.stage()).toBe("done");
     await deliver();
     expect(t.stage()).toBe("design");
-    expect((await t.view()).team).toBeNull();
+    expect((await t.view()).team?.current).not.toBe(true);
   });
 });
 

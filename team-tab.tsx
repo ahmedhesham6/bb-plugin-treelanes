@@ -410,9 +410,9 @@ export function TeamTab({ environmentId, threadId, onOpenThread }: { environment
       {view.team || earlier.length ? <header className="space-y-2 border-b border-border px-3 py-2">
         <div className="flex min-w-0 items-center justify-between gap-2">
           <p className="min-w-0 truncate text-sm font-medium">{view.team?.title ?? "No team in this step"}</p>
-          {earlier.length ? <select aria-label="Team to show" className={cn(fieldClass, "h-8 w-auto max-w-36 shrink-0")} value={scope.teamId ?? ""}
+          {earlier.length ? <select aria-label="Team to show" className={cn(fieldClass, "h-8 w-auto max-w-36 shrink-0")} value={view.team && !editable ? view.team.id : ""}
             onChange={event => { setScope(event.target.value ? { teamId: Number(event.target.value) } : {}); setAdding(false); }}>
-            <option value="">This step</option>
+            {editable || view.canStart ? <option value="">This step</option> : null}
             {earlier.map(team => <option key={team.id} value={team.id}>{team.title} ({stageLabel(team.stage as StageId)})</option>)}
           </select> : null}
         </div>
@@ -430,7 +430,7 @@ export function TeamTab({ environmentId, threadId, onOpenThread }: { environment
       {editable && view.paused ? <p role="status" className="border-b border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">This card is paused. Members get messages after you resume it.</p> : null}
 
       {!view.team ? <div className="min-h-0 flex-1 overflow-y-auto">
-        <p className={hintClass}>{canAdd ? "This step has one worker. Add a member to start a team: its members work at the same time and write to each other." : "This card has no step that can take a team now." + (earlier.length ? " Choose an earlier team above to read it." : "")}</p>
+        <p className={hintClass}>{canAdd ? "This step has one worker. Add a member to start a team: its members work at the same time and write to each other." : "This card has no step that can take a team now."}</p>
         {canAdd ? addMember(null) : null}
       </div> : null}
 
