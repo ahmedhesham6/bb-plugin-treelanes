@@ -86,6 +86,7 @@ type SetupStep = {
   stage: "tdd" | "quality" | "simplify" | "pr";   // a stage can repeat
   instructions: string;
   checks: string[];             // at least one, except PR Watch
+  parallel?: string;            // adjacent steps with one name run together
   team?: TeamMember[];          // members who work with this step's worker
   execution: {                  // the Execution Choice
     providerId: string;         // the harness
@@ -121,6 +122,20 @@ type SetupStep = {
 Checked Setup is an example, not an approval or a receipt for new files. A PR
 setup joins the list only after a verified matching merge, and Done needs the
 setup to finish.
+
+### Parallel Groups
+
+Adjacent steps of one stage with the same `parallel` name run at the same time,
+for example the strict review and the bug hunt. `parallel-steps.ts` holds the
+rules.
+
+- Each step keeps its own worker, Execution Choice, checks, receipt, Blocked
+  Attempt and retries. The first step's worker is the Stage Owner.
+- The card moves when every step has a receipt for the current Saved Task and
+  files. When a file changes after a receipt, the board wakes that step's worker
+  once per change to check it, at most ten times.
+- The workers are in one team, so they can agree who edits which files.
+- PR Watch is never in a group.
 
 ### Teams
 

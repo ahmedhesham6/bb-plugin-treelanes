@@ -170,6 +170,9 @@ An idle member costs nothing. A lead that waits for its members shows "Waiting
 for team", which is normal. The card moves after the lead's Completion Receipt,
 when no member works. Lessons stay with the project for later workers.
 
+Review steps can also run at the same time: adjacent steps with one `parallel`
+name each have their own worker and receipt, and the card waits for all of them.
+
 Members share the card's worktree and its files. The rules are in
 [docs/delivery.md](docs/delivery.md#teams).
 
