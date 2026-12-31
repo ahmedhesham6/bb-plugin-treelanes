@@ -237,6 +237,9 @@ Open Settings → Plugins → Treelanes.
 - **Task map, Swarm rows**: the model of the lead, and up to two agents that are
   in every swarm, for example one on Codex and one on Antigravity. An agent
   whose harness is not available is left out.
+
+  ![The Swarm rows of the task map: the lead on Claude Code, one agent on Codex that is in every team, and one left to the lead](docs/images/swarm.png)
+
 - **Task map**: one row for each template step of each task kind (feature,
   bug fix, refactor, perf), plus rows for the orchestrator and automatic
   titles. Each row picks a harness, model, and effort from the live catalogs.
