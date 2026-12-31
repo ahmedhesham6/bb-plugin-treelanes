@@ -262,7 +262,7 @@ export function ThreadCard(props: ThreadCardProps) {
                 <span className="grid min-h-7 shrink-0 items-center justify-items-end pointer-coarse:flex pointer-coarse:min-h-9 pointer-coarse:gap-1">
                   <span
                     className={cn(
-                      "col-start-1 row-start-1 group-hover/card:opacity-0 group-focus-within/card:opacity-0",
+                      "col-start-1 row-start-1 text-xs group-hover/card:opacity-0 group-focus-within/card:opacity-0",
                       menuOpen && "opacity-0",
                     )}
                   >
