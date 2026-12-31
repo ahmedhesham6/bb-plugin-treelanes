@@ -1,5 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { holdsDispatch } from "./dispatch";
+import { findDispatchHolder, holdsDispatch } from "./dispatch";
 import type { SetupStep } from "./setup-plan";
 import { resolveStepExecution, stepExecutionSchema, type ResolvedStepExecution } from "./step-execution";
 import {
@@ -553,7 +553,17 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   async function working(environmentId: string, listed?: readonly ListedThread[]) {
     const team = current(environmentId)?.team;
     if (!team || !membersOf(team).length) return [];
-    return views(team, await threadsOf(team, listed)).filter(view => !view.isLead && ["starting", "working", "waiting-for-input"].includes(view.status));
+    const threads = await threadsOf(team, listed);
+    const members = views(team, threads).slice(1);
+    const live = members.filter(view => ["starting", "working", "waiting-for-input"].includes(view.status));
+    if (live.length) return live;
+    // The card checks its own threads for queued messages and questions. Include members in other worktrees too.
+    const guests = members.flatMap(member => {
+      const thread = member.threadId && threads.get(member.threadId);
+      return thread && thread.environmentId !== environmentId && member.status !== "failed" ? [thread] : [];
+    });
+    const holder = await findDispatchHolder(bb.sdk, guests, null);
+    return holder ? members.filter(member => member.threadId === holder.id) : [];
   }
 
   /** The short form for the board. It reads only the threads the board listed. */

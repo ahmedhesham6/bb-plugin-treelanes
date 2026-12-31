@@ -31,7 +31,7 @@ async function teamCard(team: unknown[] | undefined, options: { start?: boolean 
       skills: { list: async () => ({ skills: [] }) },
       threads: {
         get: async ({ threadId }) => threads.find(thread => thread.id === threadId)!,
-        list: async ({ archived } = {}) => archived ? [] : threads,
+        list: async ({ archived = false, offset = 0, limit = 100 } = {}) => threads.filter(thread => Boolean(thread.archivedAt) === archived).slice(offset, offset + limit),
         interactions: { list: async () => [] }, queuedMessages: { list: async () => [] },
         events: { list: async ({ threadId }) => [lastEvent.get(threadId) ?? { id: `${threadId}-${sends.length}`, type: "turn/completed", createdAt: Date.now(), data: { status: "completed" } }] as ThreadEventRow[] },
         defaultExecutionOptions: async () => ({ model: "small", reasoningLevel: "low", permissionMode: "auto", source: "client/turn/start" }),
@@ -348,5 +348,55 @@ describe("changes while a team call waits for bb", () => {
     expect(t.sentTo(tester.id)).toEqual([]);
     await t.rpc("sendTeamMessage", { to: ["tester"], text: "Continue" });
     expect(t.sentTo(tester.id)).toEqual([expect.stringMatching(/Wait[\s\S]*Continue/)]);
+  });
+});
+
+describe("the end of a team step", () => {
+  it("waits if a member starts work while the board checks the files", async () => {
+    const t = await teamCard(pair.slice(0, 1));
+    const coder = t.thread("coder");
+    coder.status = "idle";
+    await t.receipt(t.lead().id);
+    const read = t.snapshot.git.workspaceStatus;
+    t.snapshot.git.workspaceStatus = async input => {
+      coder.status = "active";
+      return read(input);
+    };
+    await t.idle(t.lead().id);
+    expect(coder.status).toBe("active");
+    expect(t.stage()).toBe("tdd");
+    t.snapshot.git.workspaceStatus = read;
+    await t.idle(coder.id);
+    expect(t.stage()).toBe("quality");
+  });
+
+  it("waits for queued work in another Git Worktree", async () => {
+    const t = await teamCard(undefined);
+    const guest = { ...t.threads[0]!, id: "guest", environmentId: "other" };
+    t.threads.push(guest);
+    await t.tool(guest.id, "team", { environmentId: "env", add: [{ name: "guest", responsibility: "Look", threadId: guest.id }] });
+    let queued = true;
+    t.harness.sdk.stub("threads.queuedMessages.list", async ({ threadId }) => threadId === guest.id && queued ? [{ id: "queued" }] : []);
+    await t.receipt(t.lead().id);
+    await t.idle(t.lead().id);
+    expect(t.stage()).toBe("tdd");
+    queued = false;
+    await t.idle(guest.id);
+    expect(t.stage()).toBe("quality");
+  });
+
+  it("ends the team on the last local step when the board saves its outcome", async () => {
+    const t = await teamCard(undefined);
+    await t.receipt(t.lead().id);
+    await t.idle(t.lead().id);
+    const lead = t.threads.at(-1)!;
+    await t.tool(lead.id, "team", { add: [{ name: "reader", responsibility: "Read" }] });
+    const reader = t.thread("reader");
+    await t.idle(reader.id);
+    await t.receipt(lead.id, "quality check");
+    await t.idle(lead.id);
+    expect((await t.tool(lead.id, "get_context")).setupComplete).toBe(true);
+    await expect(t.tool(reader.id, "message", { to: ["lead"], text: "Late" })).rejects.toThrow(/ended/);
+    expect((await t.view()).canStart).toBe(false);
   });
 });

@@ -509,7 +509,9 @@ export default async function plugin(bb: BbPluginApi) {
     step(environmentId) {
       const state = readWorktreeState.get(environmentId) as WorktreeStateRow | undefined;
       if (!state) return null;
-      const step = activeSetupStep(taskFor(environmentId).task?.setup, state.active_step_id);
+      const saved = taskFor(environmentId);
+      if (db.prepare("SELECT 1 FROM worktree_setup_outcomes WHERE environment_id = ? AND task_revision = ?").get(environmentId, saved.revision)) return null;
+      const step = activeSetupStep(saved.task?.setup, state.active_step_id);
       return { environmentId, stage: state.stage, stageUpdatedAt: state.updated_at, title: step?.title ?? stageLabel(state.stage as StageId),
         ownerThreadId: state.owner_thread_id ?? null, paused: paused(environmentId), planned: step?.team ?? [] };
     },
@@ -1512,13 +1514,14 @@ export default async function plugin(bb: BbPluginApi) {
       const evidence = completionEvidenceSchema.parse(JSON.parse(row.evidence_json));
       const config = await settings.get();
       if (state.stage === "design" ? !config.autoAdvanceGrilling : !config.autoAdvanceImplementation) return;
-      if ((await teams.working(environmentId)).length) return;
       const worker = await bb.sdk.threads.get({ threadId });
       if (holdsDispatch(worker) || (await bb.sdk.threads.interactions.list({ threadId })).length) return;
       if ((await bb.sdk.threads.queuedMessages.list({ threadId })).length) return;
       if (await captureWorkspace(bb.sdk, environmentId) !== evidence.workspaceDigest) {
         recordProblem("Files changed after completion evidence was recorded. Rerun the required checks."); return;
       }
+      // A member can start while the board reads the files.
+      if ((await teams.working(environmentId)).length) return;
       if (blockedAttempt(environmentId) || paused(environmentId)) return;
       recordProblem(null);
       const current = readWorktreeState.get(environmentId) as WorktreeStateRow;
