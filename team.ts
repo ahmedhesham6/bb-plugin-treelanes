@@ -209,8 +209,6 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
       if (member.threadId) {
         const thread = await bb.sdk.threads.get({ threadId: member.threadId });
         if (!thread || thread.projectId !== team.project_id || thread.archivedAt || thread.deletedAt) throw new Error(`Thread ${member.threadId} is not an open thread of this project.`);
-        if (hooks.step(environmentId)?.ownerThreadId === thread.id) throw new Error("The lead is already in the team.");
-        if (membersOf(team).some(row => row.thread_id === thread.id) || added.filter(row => row.threadId === thread.id).length > 1) throw new Error(`Thread ${thread.id} is already in the team.`);
         return { member, thread, execution: null };
       }
       return { member, thread: null, execution: await executionFor(member) };
@@ -218,6 +216,13 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     db.transaction(() => {
       if (!isCurrent(team)) throw new Error("The step changed. Read fresh context and try again.");
       checkNames(team, added);
+      const joined = new Set(membersOf(team).map(row => row.thread_id));
+      for (const { thread } of prepared) {
+        if (!thread) continue;
+        if (hooks.step(environmentId)?.ownerThreadId === thread.id) throw new Error("The lead is already in the team.");
+        if (joined.has(thread.id)) throw new Error(`Thread ${thread.id} is already in the team.`);
+        joined.add(thread.id);
+      }
       for (const { member, thread, execution } of prepared) insertMember.run(team.id, member.name, member.responsibility, JSON.stringify([...new Set(member.groups ?? [])]),
         thread?.id ?? null, execution ? JSON.stringify(execution) : null, thread ? "started" : "pending", null, Date.now());
     })();
@@ -335,7 +340,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     if (!member) throw new Error(`The team has no member ${name}.`);
     const released = db.transaction(() => {
       db.prepare("UPDATE team_members SET left_at = ? WHERE id = ?").run(Date.now(), member.id);
-      db.prepare("UPDATE team_deliveries SET status = 'failed', error = 'The member left.' WHERE team_id = ? AND recipient = ? AND status IN ('waiting', 'sending')").run(team.id, name);
+      db.prepare("UPDATE team_deliveries SET status = 'failed', error = 'The member left.' WHERE team_id = ? AND recipient = ? AND status IN ('waiting', 'sending', 'held')").run(team.id, name);
       const tasks = db.prepare("SELECT id FROM team_tasks WHERE team_id = ? AND assignee = ? AND status = 'open'").all(team.id, name) as { id: number }[];
       db.prepare("UPDATE team_tasks SET assignee = NULL, updated_at = ? WHERE team_id = ? AND assignee = ? AND status = 'open'").run(Date.now(), team.id, name);
       return tasks.map(task => task.id);
@@ -389,7 +394,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     changed(environmentId);
     await deliver(team);
     const rows = db.prepare("SELECT recipient, status, error FROM team_deliveries WHERE message_id = ?").all(id) as { recipient: string; status: string; error: string | null }[];
-    const waitingFor = rows.filter(row => ["waiting", "sending"].includes(row.status)).map(row => row.recipient);
+    const waitingFor = rows.filter(row => ["waiting", "sending", "held"].includes(row.status)).map(row => row.recipient);
     const failedFor = rows.filter(row => row.status === "failed").map(row => `${row.recipient}: ${row.error}`);
     return { id, sentTo: rows.filter(row => row.status === "sent").map(row => row.recipient),
       ...(waitingFor.length ? { waitingFor, note: "The board delivers it when their thread starts, or when the user resumes the card or that thread." } : {}), ...(failedFor.length ? { failedFor } : {}) };
@@ -399,7 +404,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   /** Sends each reader its waiting messages as one input. One send per reader runs at a time, so a burst wakes it once. */
   async function deliver(team: TeamRow) {
     if (hooks.disposed() || !isCurrent(team) || hooks.step(team.environment_id)?.paused) return;
-    const readers = db.prepare("SELECT DISTINCT recipient FROM team_deliveries WHERE team_id = ? AND status = 'waiting'").all(team.id) as { recipient: string }[];
+    const readers = db.prepare("SELECT DISTINCT recipient FROM team_deliveries WHERE team_id = ? AND status IN ('waiting', 'held')").all(team.id) as { recipient: string }[];
     await eachLimited(readers, STARTS_AT_ONCE * 2, async ({ recipient }) => {
       const key = `${team.id}:${recipient}`;
       const before = deliveries.get(key);
@@ -425,7 +430,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     const threadId = recipient === LEAD ? step?.ownerThreadId : recipient === ORCHESTRATOR ? hooks.orchestrator(team.environment_id) : member?.thread_id;
     const mark = db.prepare("UPDATE team_deliveries SET status = ?, error = ? WHERE message_id = ? AND recipient = ? AND status != 'failed'");
     const rows = db.prepare(`SELECT m.*, d.attempts FROM team_deliveries d JOIN team_messages m ON m.id = d.message_id
-      WHERE d.team_id = ? AND d.recipient = ? AND d.status = 'waiting' ORDER BY m.id`).all(team.id, recipient) as (MessageRow & { attempts: number })[];
+      WHERE d.team_id = ? AND d.recipient = ? AND d.status IN ('waiting', 'held') ORDER BY m.id`).all(team.id, recipient) as (MessageRow & { attempts: number })[];
     if (!rows.length) return;
     if (!threadId) {
       if (member?.status === "failed") for (const row of rows) mark.run("failed", `${recipient} did not start.`, row.id, recipient);
@@ -436,8 +441,10 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
       const thread = await bb.sdk.threads.get({ threadId });
       if (!thread || thread.archivedAt || thread.deletedAt) { for (const row of rows) mark.run("failed", "Its thread is archived.", row.id, recipient); return; }
       // A stop by the user holds until the user writes or starts that thread again.
-      if (thread.status === "stopping") return;
-      if (thread.status !== "active" && !rows.some(row => row.sender === USER) && await stoppedByUser(threadId)) return;
+      if (thread.status === "stopping" || (thread.status !== "active" && !rows.some(row => row.sender === USER) && await stoppedByUser(threadId))) {
+        for (const row of rows) mark.run("held", null, row.id, recipient);
+        return;
+      }
       if (member && !stillJoined.get(member.id)) return;
       if (recipient === LEAD && hooks.step(team.environment_id)?.ownerThreadId !== threadId) return;
       if (hooks.disposed() || !isCurrent(team) || hooks.step(team.environment_id)?.paused) return;
@@ -454,7 +461,9 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
       db.transaction(() => { for (const row of batch) mark.run("sent", null, row.id, recipient); })();
     } catch (error) {
       if (hooks.disposed()) return;
-      for (const row of batch) mark.run(row.attempts + 1 >= SEND_ATTEMPTS ? "failed" : "waiting", errorText(error), row.id, recipient);
+      // A lookup can fail before the send. Count that attempt too.
+      const failed = db.prepare("UPDATE team_deliveries SET attempts = ?, status = ?, error = ? WHERE message_id = ? AND recipient = ? AND status != 'failed'");
+      for (const row of batch.length ? batch : rows) failed.run(row.attempts + 1, row.attempts + 1 >= SEND_ATTEMPTS ? "failed" : "waiting", errorText(error), row.id, recipient);
       bb.log.warn(`Team message to ${recipient} in ${team.environment_id}: ${errorText(error)}`);
       return;
     }
@@ -570,8 +579,12 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     const team = current(environmentId)?.team;
     if (!team || !membersOf(team).length) return [];
     const threads = await threadsOf(team, listed);
-    const members = views(team, threads).slice(1);
-    const live = members.filter(view => ["starting", "working", "waiting-for-input"].includes(view.status));
+    const [lead, ...members] = views(team, threads);
+    // A retry can still wake its reader. A message held by a user stop cannot.
+    const pending = new Set((db.prepare("SELECT DISTINCT recipient FROM team_deliveries WHERE team_id = ? AND status IN ('waiting', 'sending')")
+      .all(team.id) as { recipient: string }[]).map(row => row.recipient));
+    const live = members.filter(view => pending.has(view.name) || ["starting", "working", "waiting-for-input"].includes(view.status));
+    if (lead?.threadId && pending.has(LEAD)) live.push(lead);
     if (live.length) return live;
     // The card checks its own threads for queued messages and questions. Include members in other worktrees too.
     const guests = members.flatMap(member => {

@@ -500,3 +500,48 @@ describe("large teams", () => {
     expect(starts.filter(row => row.path === "threads.defaultExecutionOptions").length).toBeLessThanOrEqual(2);
   });
 });
+
+describe("messages and concurrent work", () => {
+  it("sends a burst once in message order", async () => {
+    const t = await teamCard(pair);
+    const results = await Promise.all(Array.from({ length: 20 }, (_, i) =>
+      t.tool(t.thread("coder").id, "message", { to: ["tester", "checks"], text: `Change ${i}` })));
+    const ids = t.sentTo(t.thread("tester").id).join("\n").match(/Message #\d+/g);
+    expect(ids).toEqual(results.map(result => `Message #${result.id}`));
+  });
+
+  it("keeps a receipt while bb retries a message to an idle member", async () => {
+    const t = await teamCard(pair.slice(0, 1));
+    const coder = t.thread("coder");
+    coder.status = "idle";
+    t.fail.send = 2;
+    await t.tool(t.lead().id, "message", { to: ["coder"], text: "Check" });
+    await t.receipt(t.lead().id);
+    await t.idle(t.lead().id);
+    expect(t.stage()).toBe("tdd");
+    await t.reconcile();
+    expect(t.sentTo(coder.id)).toEqual([expect.stringContaining("Check")]);
+    expect(t.stage()).toBe("tdd");
+    await t.idle(coder.id);
+    expect(t.stage()).toBe("quality");
+  });
+
+  it("cannot add the same thread under two names at the same time", async () => {
+    const t = await teamCard(undefined);
+    const add = (name: string) => t.rpc("addTeamMembers", { members: [{ name, responsibility: name, threadId: "root" }] });
+    await Promise.allSettled([add("first"), add("second")]);
+    expect((await t.view()).members.filter(member => member.threadId === "root")).toHaveLength(1);
+    expect(t.sentTo("root")).toHaveLength(1);
+  });
+});
+
+it("reports a message failure when bb cannot read a member after five tries", async () => {
+  const t = await teamCard(pair);
+  t.harness.sdk.stub("threads.get", async ({ threadId }: { threadId: string }) => {
+    if (threadId === t.thread("tester").id) throw new Error("Cannot read thread");
+    return t.threads.find(thread => thread.id === threadId);
+  });
+  await t.tool(t.thread("coder").id, "message", { to: ["tester"], text: "Check" });
+  for (let i = 0; i < 4; i++) await t.reconcile();
+  expect((await t.view()).messages[0]?.failedFor).toEqual(["tester"]);
+});
