@@ -8,8 +8,8 @@ import { Button } from "./components/ui/button";
 const CHOOSES = "Orchestrator chooses";
 const selectClass = "h-8 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-sm focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
 
-function ChoiceRow({ map, slot, title, detail, choice, effort = true, onChange }: {
-  map: TaskMapResult; slot: string; title: string; detail?: string; choice: Choice; effort?: boolean;
+function ChoiceRow({ map, slot, title, detail, choice, open, effort = true, onChange }: {
+  map: TaskMapResult; slot: string; title: string; detail?: string; choice: Choice; open: string; effort?: boolean;
   onChange(choice: Choice): void;
 }) {
   const models = choice.providerId ? map.models[choice.providerId] ?? [] : [];
@@ -30,20 +30,20 @@ function ChoiceRow({ map, slot, title, detail, choice, effort = true, onChange }
       </div>
       <select aria-label={`${title} harness`} className={selectClass} value={choice.providerId ?? ""}
         onChange={event => onChange(event.target.value ? { providerId: event.target.value } : {})}>
-        <option value="">{CHOOSES}</option>
+        <option value="">{open}</option>
         {missingProvider ? <option value={choice.providerId}>{choice.providerId} (unavailable)</option> : null}
         {providers.map(provider => <option key={provider.id} value={provider.id}>{provider.name}{provider.available ? "" : " (unavailable)"}</option>)}
       </select>
       <select aria-label={`${title} model`} className={selectClass} value={choice.model ?? ""} disabled={!choice.providerId}
         onChange={event => onChange(event.target.value ? { providerId: choice.providerId, model: event.target.value } : { providerId: choice.providerId })}>
-        <option value="">{CHOOSES}</option>
+        <option value="">{open}</option>
         {missingModel ? <option value={choice.model}>{choice.model} (unavailable)</option> : null}
         {models.map(candidate => <option key={candidate.model} value={candidate.model}>{candidate.name}</option>)}
       </select>
       {effort ? (
         <select aria-label={`${title} effort`} className={selectClass} value={choice.reasoningLevel ?? ""} disabled={!choice.model}
           onChange={event => onChange(event.target.value ? { ...choice, reasoningLevel: event.target.value } : { providerId: choice.providerId, model: choice.model })}>
-          <option value="">{CHOOSES}</option>
+          <option value="">{open}</option>
           {missingEffort ? <option value={choice.reasoningLevel}>{choice.reasoningLevel} (unavailable)</option> : null}
           {efforts.map(level => <option key={level} value={level}>{level}</option>)}
         </select>
@@ -64,8 +64,8 @@ export function TaskMapSettings() {
   }, [rpc]);
   if (!map) return <p className="text-sm text-muted-foreground">{status ?? "Loading the task map…"}</p>;
   const changed = JSON.stringify(draft) !== JSON.stringify(map.choices);
-  const row = (slot: string, title: string, detail?: string, effort = true) => (
-    <ChoiceRow key={slot} map={map} slot={slot} title={title} detail={detail} effort={effort} choice={draft[slot] ?? {}}
+  const row = (slot: string, title: string, detail?: string, effort = true, open = CHOOSES) => (
+    <ChoiceRow key={slot} map={map} slot={slot} title={title} detail={detail} effort={effort} open={open} choice={draft[slot] ?? {}}
       onChange={choice => { setStatus(null); setDraft(current => ({ ...current, [slot]: choice })); }} />
   );
   async function save() {
@@ -89,7 +89,7 @@ export function TaskMapSettings() {
       <section>
         <h3 className="text-sm font-semibold text-foreground">Swarm</h3>
         <p className="text-xs leading-5 text-muted-foreground">Used when a task runs as a swarm. The rows of the task kinds below apply to workflow tasks.</p>
-        {map.swarm.map(item => row(item.slot, item.title, item.detail))}
+        {map.swarm.map(item => row(item.slot, item.title, item.detail, true, item.byLead ? "Lead decides" : CHOOSES))}
       </section>
       {map.kinds.map(kind => (
         <section key={kind.kind}>

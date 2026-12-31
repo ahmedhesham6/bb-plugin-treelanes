@@ -45,9 +45,9 @@ export function taskMapLayout() {
       { slot: "titles", title: "Automatic titles", detail: "Writes short sidebar titles when automatic titles are on." },
     ],
     swarm: [
-      { slot: `swarm/${SWARM_STEP}`, title: "Lead", detail: "The main model. It decides how many agents to start, and on which harness and model." },
-      ...MEMBER_SLOTS.map((slot, index) => ({ slot, title: `Always in the team: agent ${index + 2}`, detail: "Each swarm starts with an agent on this harness. Leave it open to let the lead decide." })),
-      { slot: "swarm/pr", title: "PR Watch", detail: "Only when the target is a pull request." },
+      { slot: `swarm/${SWARM_STEP}`, title: "Lead", detail: "The main model. It decides how many agents to start, and on which harness and model.", byLead: false },
+      ...MEMBER_SLOTS.map((slot, index) => ({ slot, title: `Always in the team: agent ${index + 2}`, detail: "Each swarm starts with an agent on this harness. Leave it open to let the lead decide.", byLead: true })),
+      { slot: "swarm/pr", title: "PR Watch", detail: "Only when the target is a pull request.", byLead: false },
     ],
     kinds: TASK_KINDS.map(kind => ({
       kind,
