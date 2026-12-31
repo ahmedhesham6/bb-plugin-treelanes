@@ -2177,12 +2177,11 @@ export default async function plugin(bb: BbPluginApi) {
   }).strict();
   async function teamTool(threadId: string, { add, remove, groups, environmentId, ...read }: z.infer<typeof teamToolSchema>) {
     if (add || remove || groups) {
-      const self = await teams.caller(threadId, environmentId);
-      const joins = Boolean(add?.length === 1 && add[0]!.threadId === threadId);
-      const name = self.name ?? (joins ? add![0]!.name : null);
-      if (!name) await teams.memberCaller(threadId);
-      return { ...(add ? await teams.addMembers(self.environmentId, add, name!, threadId) : {}),
-        ...(remove ? await teams.removeMember(self.environmentId, remove, name!) : {}),
+      const join = add?.length === 1 && add[0]!.threadId === threadId ? add[0] : null;
+      const self = join ? { ...await teams.caller(threadId, environmentId), name: join.name }
+        : await teams.memberCaller(threadId, environmentId);
+      return { ...(add ? await teams.addMembers(self.environmentId, add, self.name, threadId) : {}),
+        ...(remove ? await teams.removeMember(self.environmentId, remove, self.name) : {}),
         ...(groups ? teams.changeGroups(self.environmentId, groups.name, groups) : {}) };
     }
     return teams.agentView(threadId, read, environmentId);

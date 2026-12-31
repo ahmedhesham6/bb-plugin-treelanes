@@ -142,10 +142,10 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
       const self = starting.find(member => memberTitle(team!, member) === title);
       if (self) return { environmentId: env, name: self.name };
     }
-    return { environmentId: env, name: null, ended: rows.length > 0 };
+    return { environmentId: env, name: null, ended: rows.some(row => !environmentId || row.environment_id === environmentId) };
   }
-  async function memberCaller(threadId: string) {
-    const self = await caller(threadId);
+  async function memberCaller(threadId: string, environmentId?: string) {
+    const self = await caller(threadId, environmentId);
     if (self.ended) throw new Error("The step of your team ended, and its team with it. End your turn.");
     if (!self.name) throw new Error(`This thread is not in the team. Join with treelanes_team: { "add": [{ "threadId": "${threadId}", "name": "...", "responsibility": "..." }] }.`);
     return { environmentId: self.environmentId, name: self.name };
@@ -208,15 +208,17 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
 
   /** A plan whose members cannot run fails when it is saved, and not later when they start. */
   async function checkPlan(environmentId: string, projectId: string, steps: readonly SetupStep[]) {
-    for (const step of steps) {
+    for (const [index, step] of steps.entries()) {
+      if (!step.parallel) checkNames(null, step.team ?? []);
+      else if (steps[index - 1]?.parallel !== step.parallel) checkNames(null, steps.filter(other => other.parallel === step.parallel).flatMap(other => other.team ?? []));
       const executionFor = batchExecution(environmentId, projectId, step.execution);
       for (const member of step.team ?? []) try { await executionFor(member); }
       catch (error) { throw new Error(`Step ${step.id}, team member ${member.name}: ${errorText(error)}`); }
     }
   }
 
-  function checkNames(team: TeamRow, added: readonly Pick<NewMember, "name" | "groups">[]) {
-    const members = membersOf(team);
+  function checkNames(team: TeamRow | null, added: readonly Pick<NewMember, "name" | "groups">[]) {
+    const members = team ? membersOf(team) : [];
     const names = [...members.map(member => member.name), ...added.map(member => member.name)];
     const twice = names.find((name, index) => names.indexOf(name) !== index);
     if (twice) throw new Error(`The team already has a member ${twice}. Choose another name.`);

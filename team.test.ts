@@ -575,3 +575,17 @@ describe("Teams in a Parallel Group", () => {
     expect((await t.view()).messages[0]?.failedFor).toEqual(["hunt"]);
   });
 });
+
+it("checks membership on the selected Worktree Card when changing its Team", async () => {
+  const t = await teamCard(pair);
+  t.bb.storage.database().prepare("INSERT INTO worktree_cards(environment_id, stage, updated_at, owner_thread_id) VALUES ('other', 'tdd', 1, 'root')").run();
+  const guest = { ...t.threads[0]!, id: "guest", environmentId: "other" };
+  t.threads.push(guest);
+  await t.tool(guest.id, "team", { environmentId: "other", add: [{ name: "guest", responsibility: "Look", threadId: guest.id }] });
+  await expect(t.tool(t.thread("coder").id, "team", { environmentId: "other", remove: "guest" })).rejects.toThrow(/not in the team/);
+  expect((await t.tool(guest.id, "team")).you).toBe("guest");
+});
+
+it("checks planned group names as it does when a member joins", async () => {
+  await expect(teamCard([...pair, { name: "checks", responsibility: "Look" }]).then(() => "accepted")).rejects.toThrow(/group/);
+});
