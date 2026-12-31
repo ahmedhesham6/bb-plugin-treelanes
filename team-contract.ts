@@ -109,8 +109,6 @@ export const cardTeamSchema = z.object({
   members: z.number(), working: z.number(),
   /** The lead is idle while a member works. This is normal, not a fault. */
   waitingForTeam: z.boolean(),
-  /** The members' threads, without the lead. */
-  memberThreads: z.array(z.string()),
 }).nullable();
 
 const card = { environmentId: z.string().min(1) };

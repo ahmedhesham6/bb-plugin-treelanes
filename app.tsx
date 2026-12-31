@@ -113,8 +113,7 @@ const MAX_THREAD_ROWS = 6;
 
 /** The thread that stands for the card: the newest one that is not a Team Member. */
 function mainThreadId(card: Card): string {
-  const members = card.team?.memberThreads ?? [];
-  return (card.threads.find((thread) => !members.includes(thread.id)) ?? card.threads[0]!).id;
+  return (card.threads.find((thread) => !thread.isMember) ?? card.threads[0]!).id;
 }
 
 function statusText(status: Card["status"]): string {
@@ -274,7 +273,7 @@ function WorkCard({
   // A member that failed or waits for the user keeps its row.
   const folds = (thread: Card["threads"][number]) =>
     card.threads.length > MAX_THREAD_ROWS &&
-    (card.team?.memberThreads.includes(thread.id) ?? false) &&
+    thread.isMember &&
     thread.status !== "error" &&
     !thread.hasPendingInteraction;
   const shownThreads = card.threads.filter((thread) => !folds(thread));

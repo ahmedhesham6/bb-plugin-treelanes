@@ -19,6 +19,7 @@ import { createStageContinuation, stageContinuationMigration } from "./stage-con
 import { createTddRepair, tddRepairMigration } from "./tdd-repair";
 import { buildStagePrompt, DEFAULT_STAGE_PROMPTS } from "./stage-prompts";
 import { setupProposalSchema } from "./setup-request";
+import type { GeneratedTitle } from "./sidebar/display-title";
 import { sidebar, sidebarMigrations } from "./sidebar/server";
 import { importMigration, importOldData } from "./import-data";
 import { cardTeamSchema, memberNameSchema, messageSchema, newMemberSchema, teamRpc, teamTaskSchema, USER } from "./team-contract";
@@ -57,6 +58,8 @@ const workThreadSchema = z.object({
   parentThreadId: z.string().nullable(),
   hasPendingInteraction: z.boolean(),
   canSettle: z.boolean(),
+  /** The thread belongs to a Team Member, not to the main thread or the worker of a step. */
+  isMember: z.boolean(),
 });
 
 const cardSchema = z.object({
@@ -217,7 +220,10 @@ type StageThreadLaunchRow = {
   last_error: string | null;
 };
 
-function displayTitle(thread: ThreadRow): string {
+/** The title a person reads. A name that the user gave wins over the step title or the member name. */
+function displayTitle(thread: ThreadRow, generated?: GeneratedTitle, member?: string): string {
+  if (member && thread.title?.startsWith(`Team ${member} [`)) return member;
+  if (generated && thread.title === generated.original) return generated.generated;
   return thread.title ?? thread.titleFallback ?? "Untitled thread";
 }
 
@@ -538,7 +544,6 @@ export default async function plugin(bb: BbPluginApi) {
     listThreads: (projectId, archived) => listThreads(projectId, archived),
     retryThread: threadRetry.retry,
     retryState: threadRetry.read,
-    saveTitle: (threadId, original, title, at) => { sidebarState.titles.saveStepTitles([{ threadId, original, title, at }]); },
     disposed: () => disposed,
   });
   const setupAutomation = createSetupAutomation(bb, db, {
@@ -1950,8 +1955,10 @@ export default async function plugin(bb: BbPluginApi) {
       return current.id;
     };
 
+    const generated = new Map(sidebarState.titles.list([...groups.values()].flat().map(thread => thread.id)).rows.map(row => [row.threadId, row]));
     const cards = [...groups.entries()]
       .map(([environmentId, rows]) => {
+        const memberNames = teams.memberNames(environmentId);
         rows.sort((a, b) => b.updatedAt - a.updatedAt);
         const lead = rows[0]!;
         const legacy = rows
@@ -2013,12 +2020,13 @@ export default async function plugin(bb: BbPluginApi) {
           team: teams.cardTeam(environmentId, threadById),
           threads: rows.map((thread) => ({
             id: thread.id,
-            title: displayTitle(thread),
+            title: displayTitle(thread, generated.get(thread.id), memberNames.get(thread.id)),
             status: thread.status,
             updatedAt: thread.updatedAt,
             parentThreadId: thread.parentThreadId,
             hasPendingInteraction: thread.hasPendingInteraction === true,
             canSettle: !thread.hasPendingInteraction && !hasLiveWork(thread),
+            isMember: memberNames.has(thread.id),
           })),
         };
       })

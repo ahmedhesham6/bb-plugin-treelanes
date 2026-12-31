@@ -84,7 +84,6 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   listThreads(projectId: string, archived?: boolean): Promise<ListedThread[]>;
   retryThread(threadId: string, environmentId: string, assignment: string, eligible: () => boolean, force?: boolean): Promise<void>;
   retryState(threadId: string, assignment: string): { status: string; error: string | null } | undefined;
-  saveTitle(threadId: string, original: string, title: string, at: number): void;
   disposed(): boolean;
 }) {
   // A send that a restart interrupted goes out again: the reader can drop a message number it already has.
@@ -330,7 +329,6 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
       const title = memberTitle(team, member);
       const attached = (threadId: string) => {
         db.prepare("UPDATE team_members SET status = 'started', thread_id = ?, error = NULL WHERE id = ?").run(threadId, member.id);
-        hooks.saveTitle(threadId, title, `${member.name}: ${team.title}`.slice(0, 160), member.joined_at);
         membersChanged(team.environment_id);
       };
       const orphan = member.attempts ? known.find(thread => thread.title === title) : undefined;
@@ -637,8 +635,14 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     if (!team || !membersOf(team).length) return null;
     const [lead, ...members] = views(team, listed);
     const active = members.filter(view => ["starting", "working", "waiting-for-input"].includes(view.status)).length;
-    return { members: members.length, working: active, waitingForTeam: lead!.status === "idle" && active > 0,
-      memberThreads: members.flatMap(view => view.threadId ?? []) };
+    return { members: members.length, working: active, waitingForTeam: lead!.status === "idle" && active > 0 };
+  }
+
+  /** The names of the Team Members of this card by thread, also of teams that ended. Workers of their own step are not in it. */
+  function memberNames(environmentId: string) {
+    const rows = db.prepare(`SELECT m.thread_id, m.name FROM team_members m JOIN teams t ON t.id = m.team_id
+      WHERE t.environment_id = ? AND m.thread_id IS NOT NULL AND m.own_step = 0`).all(environmentId) as { thread_id: string; name: string }[];
+    return new Map(rows.map(row => [row.thread_id, row.name]));
   }
 
   function messageViews(team: TeamRow, options: { beforeMessage?: number; with?: string; limit?: number }) {
@@ -735,6 +739,6 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   const follow = (environmentId: string, from: number, to: number) => db.prepare("UPDATE OR IGNORE teams SET stage_updated_at = ?, planned_at = NULL WHERE environment_id = ? AND stage_updated_at = ?").run(to, environmentId, from);
   const threadIds = (environmentId: string) => { const team = current(environmentId)?.team; return team ? membersOf(team).flatMap(member => member.thread_id ?? []) : []; };
 
-  return { caller, memberCaller, addMembers, removeMember, changeGroups, send, changeTask, working, cardTeam, view, agentView, context, enroll,
+  return { caller, memberCaller, addMembers, removeMember, changeGroups, send, changeTask, working, cardTeam, memberNames, view, agentView, context, enroll,
     tick, cardsOf, follow, threadIds, checkPlan };
 }

@@ -273,7 +273,7 @@ describe("Team tab: members and tasks", () => {
 });
 
 describe("Worktree Card with a team", () => {
-  const thread = (id: string, over = {}) => ({ id, title: id, status: "idle" as const, updatedAt: 1, parentThreadId: null, hasPendingInteraction: false, canSettle: true, ...over });
+  const thread = (id: string, over = {}) => ({ id, title: id, status: "idle" as const, updatedAt: 1, parentThreadId: null, hasPendingInteraction: false, canSettle: true, isMember: false, ...over });
   async function board(team: unknown, threads: ReturnType<typeof thread>[]) {
     const app = await loadPluginApp(() => import("./app"));
     const slot = renderSlot(app.navPanels[0]!, { subPath: "" }, {
@@ -287,8 +287,8 @@ describe("Worktree Card with a team", () => {
 
   it("folds the threads of 50 members but shows the lead and each member that needs the user", async () => {
     const names = Array.from({ length: 50 }, (_, index) => `m${index}`);
-    const slot = await board({ members: 50, working: 3, waitingForTeam: true, memberThreads: names }, [
-      ...names.map(name => thread(name, name === "m5" ? { status: "error" } : name === "m6" ? { hasPendingInteraction: true } : {})), thread("lead-thread")]);
+    const slot = await board({ members: 50, working: 3, waitingForTeam: true }, [
+      ...names.map(name => thread(name, { isMember: true, ...(name === "m5" ? { status: "error" } : name === "m6" ? { hasPendingInteraction: true } : {}) })), thread("lead-thread")]);
     expect(slot.getAllByRole("button", { name: /^Settle/ }).map(button => button.getAttribute("aria-label"))).toEqual(["Settle m5", "Settle m6", "Settle lead-thread"]);
     fireEvent.click(slot.getByRole("button", { name: "48 member threads" }));
     expect(slot.getAllByRole("button", { name: /^Settle/ })).toHaveLength(51);
@@ -299,7 +299,7 @@ describe("Worktree Card with a team", () => {
   });
 
   it("opens the Team tab from the card and goes back to the thread", async () => {
-    const slot = await board({ members: 2, working: 1, waitingForTeam: true, memberThreads: ["m1", "m2"] }, [thread("lead-thread"), thread("m1"), thread("m2")]);
+    const slot = await board({ members: 2, working: 1, waitingForTeam: true }, [thread("lead-thread"), thread("m1", { isMember: true }), thread("m2", { isMember: true })]);
     const button = slot.getByRole("button", { name: "Team of work" });
     expect(button.textContent).toBe("2 members, 1 workingWaiting for team");
     expect(slot.queryByRole("button", { name: /member threads/ })).toBeNull();

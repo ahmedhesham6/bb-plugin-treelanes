@@ -11,7 +11,7 @@ function board(stage: "design" | "quality" | "review", settled = false) {
     status: "idle", hasPendingInteraction: false, updatedAt: 2, stageUpdatedAt: 1,
     pendingThreadStart: null,
     threads: [{ id: "thread-child", title: "Finished child", status: "idle", updatedAt: 2,
-      parentThreadId: "thread-root", hasPendingInteraction: false, canSettle: true }],
+      parentThreadId: "thread-root", hasPendingInteraction: false, canSettle: true, isMember: false }],
   }] };
 }
 

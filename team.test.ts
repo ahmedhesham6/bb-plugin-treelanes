@@ -127,6 +127,10 @@ describe("a Setup Step with a team", () => {
     const old = await t.rpc("getTeam", { teamId: after.earlier[0]!.id }) as TeamView;
     expect(old.team?.current).toBe(false);
     expect(old.messages.map(message => message.from)).toEqual(["coder", "tester"]);
+    // The board still knows whose threads they are, and names each thread as the sidebar does.
+    const card = (await t.harness.behavior.callRpc("getBoard", { projectId: null }) as { cards: { threads: { id: string; title: string; isMember: boolean }[] }[] }).cards[0]!;
+    expect(card.threads.filter(thread => thread.isMember).map(thread => [thread.id, thread.title]).sort()).toEqual([[coder, "coder"], [tester, "tester"]].sort());
+    expect(card.threads.find(thread => thread.id === lead)!.title).not.toMatch(/env_/);
   });
 
   it("does not treat a lead that waits for its members as stuck, and wakes it when nobody works", async () => {
@@ -135,7 +139,7 @@ describe("a Setup Step with a team", () => {
     await t.reconcile();
     expect(t.sentTo(t.lead().id)).toEqual([]);
     const card = (await t.harness.behavior.callRpc("getBoard", { projectId: null }) as { cards: { team: unknown }[] }).cards[0]!;
-    expect(card.team).toMatchObject({ members: 1, working: 1, waitingForTeam: true, memberThreads: [t.thread("coder").id] });
+    expect(card.team).toMatchObject({ members: 1, working: 1, waitingForTeam: true });
     expect(JSON.parse((await t.cli("root", ["health"])).stdout!)).toEqual([]);
     await expect(t.harness.behavior.callAgentTool("treelanes_move_card", { stage: "tickets" }, { threadId: t.thread("coder").id, projectId: "project" })).resolves.toMatch(/still working/);
     t.thread("coder").status = "idle"; // The idle event was lost.
