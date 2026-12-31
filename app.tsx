@@ -2,6 +2,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -31,6 +32,7 @@ import { ThreadInbox } from "./sidebar/ThreadInbox";
 import { ParentChip } from "./sidebar/ParentChip";
 import { SubagentsChip } from "./sidebar/SubagentsChip";
 import { TaskMapSettings } from "./task-map-settings";
+import { TeamTab, ThreadTeamTab } from "./team-tab";
 
 type Card = BoardResult["cards"][number];
 type Stage = BoardResult["stages"][number];
@@ -105,6 +107,15 @@ const STAGE_ICONS: Record<StageId, React.ComponentProps<typeof Icon>["name"]> =
     pr: "GitPullRequest",
     done: "Check",
   };
+
+/** A card shows each thread up to this number. Above it, the rows of Team Members fold. */
+const MAX_THREAD_ROWS = 6;
+
+/** The thread that stands for the card: the newest one that is not a Team Member. */
+function mainThreadId(card: Card): string {
+  const members = card.team?.memberThreads ?? [];
+  return (card.threads.find((thread) => !members.includes(thread.id)) ?? card.threads[0]!).id;
+}
 
 function statusText(status: Card["status"]): string {
   if (status === "active") return "Agent running";
@@ -218,6 +229,7 @@ function WorkCard({
   onSettle,
   onNewThread,
   onReview,
+  onTeam,
   onStartThread,
   onDragStart,
   onDragEnd,
@@ -231,6 +243,7 @@ function WorkCard({
   onSettle: (threadId: string) => Promise<void>;
   onNewThread: (card: Card) => void;
   onReview: (card: Card) => void;
+  onTeam: (environmentId: string) => void;
   onStartThread: (card: Card) => void;
   onDragStart: (environmentId: string) => void;
   onDragEnd: () => void;
@@ -256,12 +269,82 @@ function WorkCard({
     }
   }
 
+  const teamTextId = useId();
+  const [showMembers, setShowMembers] = useState(false);
+  // A member that failed or waits for the user keeps its row.
+  const folds = (thread: Card["threads"][number]) =>
+    card.threads.length > MAX_THREAD_ROWS &&
+    (card.team?.memberThreads.includes(thread.id) ?? false) &&
+    thread.status !== "error" &&
+    !thread.hasPendingInteraction;
+  const shownThreads = card.threads.filter((thread) => !folds(thread));
+  const foldedThreads = card.threads.filter(folds);
+
+  const threadRow = (thread: Card["threads"][number]) => (
+    <div key={thread.id} className="flex min-w-0 items-center">
+      <button
+        type="button"
+        onClick={() => onOpen(thread.id)}
+        className={cn(
+          "group/thread flex min-h-11 min-w-0 flex-1 items-center gap-2 px-2 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-background hover:text-foreground focus-visible:bg-background focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          thread.parentThreadId && "pl-5",
+        )}
+      >
+        <span
+          className={cn(
+            "size-1.5 shrink-0 rounded-full",
+            thread.hasPendingInteraction
+              ? "bg-destructive"
+              : statusClass(thread.status),
+          )}
+        />
+        <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+        {thread.hasPendingInteraction ? (
+          <Icon
+            name="AlertCircle"
+            className="size-3.5 shrink-0 text-destructive"
+            aria-label="Waiting for you"
+          />
+        ) : null}
+        <Icon
+          name="ArrowUpRight"
+          className="size-3.5 shrink-0 opacity-0 transition-opacity group-hover/thread:opacity-70 group-focus-within/thread:opacity-70"
+          aria-hidden="true"
+        />
+      </button>
+      <button
+        type="button"
+        aria-label={`Settle ${thread.title}`}
+        aria-busy={settling.has(thread.id)}
+        title={
+          settling.has(thread.id)
+            ? "Settling thread…"
+            : thread.canSettle
+              ? "Settle thread"
+              : "Wait for live work and pending questions to finish"
+        }
+        disabled={saving || !thread.canSettle || settling.has(thread.id)}
+        className="flex size-11 shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
+        onClick={(event) => {
+          event.stopPropagation();
+          void settle(thread.id);
+        }}
+      >
+        <Icon
+          name={settling.has(thread.id) ? "Loading" : "CircleCheck"}
+          className="size-4"
+          aria-hidden="true"
+        />
+      </button>
+    </div>
+  );
+
   return (
     <article
       draggable={!saving}
       onClick={(event) => {
         if (!(event.target as HTMLElement).closest("button")) {
-          onOpen(card.threads[0]!.id);
+          onOpen(mainThreadId(card));
         }
       }}
       onDragStart={(event) => {
@@ -283,7 +366,7 @@ function WorkCard({
         <div className="mb-3 flex items-start justify-between gap-2">
           <button
             type="button"
-            onClick={() => onOpen(card.threads[0]!.id)}
+            onClick={() => onOpen(mainThreadId(card))}
             className="min-w-0 flex-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={`Open ${card.worktreeName}`}
           >
@@ -304,6 +387,17 @@ function WorkCard({
             ) : null}
           </button>
           <div className="flex shrink-0 items-center gap-1">
+            {card.team ? null : (
+              <Button
+                type="button"
+                variant="ghost"
+                className="size-8 p-0 text-muted-foreground hover:text-foreground"
+                onClick={() => onTeam(card.environmentId)}
+                aria-label={`Team of ${card.worktreeName}`}
+              >
+                <Icon name={`${PLUGIN_ID}/team`} aria-hidden="true" />
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -350,6 +444,24 @@ function WorkCard({
           </Button>
         ) : null}
 
+        {card.team ? (
+          <button
+            type="button"
+            onClick={() => onTeam(card.environmentId)}
+            aria-label={`Team of ${card.worktreeName}`}
+            aria-describedby={teamTextId}
+            className="mb-3 flex min-h-9 w-full items-center gap-2 rounded-md border border-border px-2 py-1 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <Icon name={`${PLUGIN_ID}/team`} className="size-4 shrink-0" aria-hidden="true" />
+            <span id={teamTextId} className="flex min-w-0 flex-1 flex-wrap justify-between gap-x-3 tabular-nums">
+              <span>
+                {card.team.members} {card.team.members === 1 ? "member" : "members"}, {card.team.working} working
+              </span>
+              {card.team.waitingForTeam ? <span>Waiting for team</span> : null}
+            </span>
+          </button>
+        ) : null}
+
         <div className="mb-3 overflow-hidden rounded-md border border-border bg-muted/30">
           <div className="flex min-h-8 items-center justify-between border-b border-border px-2 text-xs font-medium text-muted-foreground">
             <span>Unsettled threads</span>
@@ -358,64 +470,27 @@ function WorkCard({
             </span>
           </div>
           <div className="divide-y divide-border/70">
-            {card.threads.map((thread) => (
-              <div key={thread.id} className="flex min-w-0 items-center">
-                <button
-                  type="button"
-                  onClick={() => onOpen(thread.id)}
-                  className={cn(
-                    "group/thread flex min-h-11 min-w-0 flex-1 items-center gap-2 px-2 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-background hover:text-foreground focus-visible:bg-background focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                    thread.parentThreadId && "pl-5",
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "size-1.5 shrink-0 rounded-full",
-                      thread.hasPendingInteraction
-                        ? "bg-destructive"
-                        : statusClass(thread.status),
-                    )}
-                  />
-                  <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-                  {thread.hasPendingInteraction ? (
-                    <Icon
-                      name="AlertCircle"
-                      className="size-3.5 shrink-0 text-destructive"
-                      aria-label="Waiting for you"
-                    />
-                  ) : null}
-                  <Icon
-                    name="ArrowUpRight"
-                    className="size-3.5 shrink-0 opacity-0 transition-opacity group-hover/thread:opacity-70 group-focus-within/thread:opacity-70"
-                    aria-hidden="true"
-                  />
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Settle ${thread.title}`}
-                  aria-busy={settling.has(thread.id)}
-                  title={
-                    settling.has(thread.id)
-                      ? "Settling thread…"
-                      : thread.canSettle
-                        ? "Settle thread"
-                        : "Wait for live work and pending questions to finish"
-                  }
-                  disabled={saving || !thread.canSettle || settling.has(thread.id)}
-                  className="flex size-11 shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    void settle(thread.id);
-                  }}
-                >
-                  <Icon
-                    name={settling.has(thread.id) ? "Loading" : "CircleCheck"}
-                    className="size-4"
-                    aria-hidden="true"
-                  />
-                </button>
+            {shownThreads.map(threadRow)}
+            {foldedThreads.length > 0 ? (
+              <button
+                type="button"
+                aria-expanded={showMembers}
+                onClick={() => setShowMembers(!showMembers)}
+                className="flex min-h-11 w-full items-center gap-2 px-2 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <Icon
+                  name={showMembers ? "ChevronDown" : "ChevronRight"}
+                  className="size-3.5 shrink-0"
+                  aria-hidden="true"
+                />
+                {foldedThreads.length} member threads
+              </button>
+            ) : null}
+            {showMembers && foldedThreads.length > 0 ? (
+              <div className="max-h-72 divide-y divide-border/70 overflow-y-auto">
+                {foldedThreads.map(threadRow)}
               </div>
-            ))}
+            ) : null}
           </div>
         </div>
 
@@ -462,11 +537,13 @@ function CardStack({
   saving,
   cardErrors,
   selectedThreadId,
+  selectedTeamId,
   showProject,
   onOpen,
   onSettle,
   onNewThread,
   onReview,
+  onTeam,
   onStartThread,
   onDragStart,
   onDragEnd,
@@ -476,11 +553,13 @@ function CardStack({
   saving: Set<string>;
   cardErrors: Record<string, string>;
   selectedThreadId: string | null;
+  selectedTeamId: string | null;
   showProject: boolean;
   onOpen: (threadId: string) => void;
   onSettle: (threadId: string) => Promise<void>;
   onNewThread: (card: Card) => void;
   onReview: (card: Card) => void;
+  onTeam: (environmentId: string) => void;
   onStartThread: (card: Card) => void;
   onDragStart: (environmentId: string) => void;
   onDragEnd: () => void;
@@ -499,12 +578,16 @@ function CardStack({
       card={card}
       saving={saving.has(card.environmentId)}
       error={cardErrors[card.environmentId] || null}
-      selected={card.threads.some((thread) => thread.id === selectedThreadId)}
+      selected={
+        card.environmentId === selectedTeamId ||
+        card.threads.some((thread) => thread.id === selectedThreadId)
+      }
       showProject={showProject}
       onOpen={onOpen}
       onSettle={onSettle}
       onNewThread={onNewThread}
       onReview={onReview}
+      onTeam={onTeam}
       onStartThread={onStartThread}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
@@ -520,11 +603,13 @@ function StageColumn({
   saving,
   cardErrors,
   selectedThreadId,
+  selectedTeamId,
   showProject,
   onOpen,
   onSettle,
   onNewThread,
   onReview,
+  onTeam,
   onStartThread,
   onDragStart,
   onDragEnd,
@@ -539,11 +624,13 @@ function StageColumn({
   saving: Set<string>;
   cardErrors: Record<string, string>;
   selectedThreadId: string | null;
+  selectedTeamId: string | null;
   showProject: boolean;
   onOpen: (threadId: string) => void;
   onSettle: (threadId: string) => Promise<void>;
   onNewThread: (card: Card) => void;
   onReview: (card: Card) => void;
+  onTeam: (environmentId: string) => void;
   onStartThread: (card: Card) => void;
   onDragStart: (environmentId: string) => void;
   onDragEnd: () => void;
@@ -585,11 +672,13 @@ function StageColumn({
           saving={saving}
           cardErrors={cardErrors}
           selectedThreadId={selectedThreadId}
+          selectedTeamId={selectedTeamId}
           showProject={showProject}
           onOpen={onOpen}
           onSettle={onSettle}
           onNewThread={onNewThread}
           onReview={onReview}
+          onTeam={onTeam}
           onStartThread={onStartThread}
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
@@ -611,6 +700,8 @@ function TreelanesBoard({ subPath }: { subPath: string }) {
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropStage, setDropStage] = useState<StageId | null>(null);
   const [openThreadId, setOpenThreadId] = useState<string | null>(null);
+  /** The Git Worktree whose Team tab shows in the right pane. It covers the open thread. */
+  const [openTeamId, setOpenTeamId] = useState<string | null>(null);
   const [composerDefaults, setComposerDefaults] =
     useState<ComposerDefaultsResult | null>(null);
   const [composerDefaultsError, setComposerDefaultsError] = useState<
@@ -706,6 +797,7 @@ function TreelanesBoard({ subPath }: { subPath: string }) {
 
   const openThread = useCallback((threadId: string) => {
     setOpenThreadId(threadId);
+    setOpenTeamId(null);
   }, []);
 
   const settleThread = useCallback(async (threadId: string) => {
@@ -831,6 +923,9 @@ function TreelanesBoard({ subPath }: { subPath: string }) {
   );
 
   const openCard = useMemo(() => {
+    if (openTeamId) {
+      return board?.cards.find((card) => card.environmentId === openTeamId) ?? null;
+    }
     if (!openThreadId) return null;
     for (const card of board?.cards ?? []) {
       if (card.threads.some((item) => item.id === openThreadId)) {
@@ -838,15 +933,16 @@ function TreelanesBoard({ subPath }: { subPath: string }) {
       }
     }
     return null;
-  }, [board, openThreadId]);
+  }, [board, openTeamId, openThreadId]);
 
   const openThreadTitle = useMemo(() => {
+    if (openTeamId) return openCard?.worktreeName ?? "Team";
     if (!openThreadId || !openCard) return "Thread";
     return (
       openCard.threads.find((item) => item.id === openThreadId)?.title ??
       "Thread"
     );
-  }, [openCard, openThreadId]);
+  }, [openCard, openTeamId, openThreadId]);
 
   const openStageIndex = openCard ? STAGE_ORDER.indexOf(openCard.stage) : -1;
   const previousStage =
@@ -855,6 +951,11 @@ function TreelanesBoard({ subPath }: { subPath: string }) {
     openStageIndex >= 0 && openStageIndex < STAGE_ORDER.length - 1
       ? STAGE_ORDER[openStageIndex + 1]
       : null;
+
+  const closePane = useCallback(() => {
+    setOpenThreadId(null);
+    setOpenTeamId(null);
+  }, []);
 
   const clearDrag = useCallback(() => {
     setDraggedId(null);
@@ -1118,7 +1219,8 @@ function TreelanesBoard({ subPath }: { subPath: string }) {
                     isDropTarget={isDropTarget}
                     saving={saving}
                     cardErrors={cardErrors}
-                    selectedThreadId={openThreadId}
+                    selectedThreadId={openTeamId ? null : openThreadId}
+                    selectedTeamId={openTeamId}
                     showProject={projectId === null}
                     onOpen={openThread}
                     onSettle={settleThread}
@@ -1128,6 +1230,7 @@ function TreelanesBoard({ subPath }: { subPath: string }) {
                       })
                     }
                     onReview={reviewChanges}
+                    onTeam={setOpenTeamId}
                     onStartThread={(card) => void startOfferedThread(card)}
                     onDragStart={setDraggedId}
                     onDragEnd={clearDrag}
@@ -1266,7 +1369,8 @@ function TreelanesBoard({ subPath }: { subPath: string }) {
                                   emptyText={emptyText}
                                   saving={saving}
                                   cardErrors={cardErrors}
-                                  selectedThreadId={openThreadId}
+                                  selectedThreadId={openTeamId ? null : openThreadId}
+                                  selectedTeamId={openTeamId}
                                   showProject={projectId === null}
                                   onOpen={openThread}
                                   onSettle={settleThread}
@@ -1276,6 +1380,7 @@ function TreelanesBoard({ subPath }: { subPath: string }) {
                                     })
                                   }
                                   onReview={reviewChanges}
+                                  onTeam={setOpenTeamId}
                                   onStartThread={(card) =>
                                     void startOfferedThread(card)
                                   }
@@ -1295,8 +1400,13 @@ function TreelanesBoard({ subPath }: { subPath: string }) {
           </div>
         )}
       </div>
-      {openThreadId ? (
-        <aside className="absolute inset-0 z-20 flex h-full w-full shrink-0 flex-col border-l border-border bg-background md:relative md:inset-auto md:w-96">
+      {openThreadId || openTeamId ? (
+        <aside
+          className={cn(
+            "absolute inset-0 z-20 flex h-full w-full shrink-0 flex-col border-l border-border bg-background md:relative md:inset-auto md:w-96",
+            openTeamId && "lg:w-[30rem]",
+          )}
+        >
           <header className="flex min-h-14 items-center justify-between gap-3 border-b border-border px-3 py-2">
             <div className="min-w-0">
               <p className="truncate text-sm font-medium text-foreground">
@@ -1304,7 +1414,7 @@ function TreelanesBoard({ subPath }: { subPath: string }) {
               </p>
               <p className="mt-0.5 truncate text-xs text-muted-foreground">
                 {openCard
-                  ? `${openCard.worktreeName} · ${
+                  ? `${openTeamId ? "" : `${openCard.worktreeName} · `}${
                       board.stages.find((stage) => stage.id === openCard.stage)
                         ?.label ?? "Worktree"
                     }`
@@ -1312,25 +1422,50 @@ function TreelanesBoard({ subPath }: { subPath: string }) {
               </p>
             </div>
             <div className="flex items-center gap-1">
+              {openThreadId && !openTeamId ? (
+                <Button
+                  variant="ghost"
+                  className="size-10 p-0"
+                  onClick={() => navigate.toThread(openThreadId)}
+                  aria-label="Open full thread"
+                >
+                  <Icon name="ExternalLink" aria-hidden="true" />
+                </Button>
+              ) : null}
               <Button
                 variant="ghost"
                 className="size-10 p-0"
-                onClick={() => navigate.toThread(openThreadId)}
-                aria-label="Open full thread"
-              >
-                <Icon name="ExternalLink" aria-hidden="true" />
-              </Button>
-              <Button
-                variant="ghost"
-                className="size-10 p-0"
-                onClick={() => setOpenThreadId(null)}
-                aria-label="Close thread panel"
+                onClick={closePane}
+                aria-label={openTeamId ? "Close team" : "Close thread panel"}
               >
                 <Icon name="X" aria-hidden="true" />
               </Button>
             </div>
           </header>
-          {openCard ? (
+          {openCard && (openTeamId || openCard.team) ? (
+            <div role="group" aria-label="Card tabs" className="flex gap-1 border-b border-border px-2 py-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-pressed={!openTeamId}
+                onClick={() => {
+                  const kept = openCard.threads.find((thread) => thread.id === openThreadId);
+                  openThread(kept?.id ?? mainThreadId(openCard));
+                }}
+              >
+                Thread
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-pressed={openTeamId !== null}
+                onClick={() => setOpenTeamId(openCard.environmentId)}
+              >
+                Team
+              </Button>
+            </div>
+          ) : null}
+          {openCard && !openTeamId ? (
             <div className="flex min-h-14 items-center justify-between gap-3 border-b border-border bg-muted/20 px-3 py-2">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-foreground">
@@ -1377,13 +1512,22 @@ function TreelanesBoard({ subPath }: { subPath: string }) {
             </div>
           ) : null}
           <div className="min-h-0 flex-1">
-            <ThreadChat
-              threadId={openThreadId}
-              variant="compact"
-              layout="contained"
-              permissionPolicy="inherit"
-              className="h-full"
-            />
+            {openTeamId ? (
+              <TeamTab
+                key={openTeamId}
+                environmentId={openTeamId}
+                threadId={openCard ? mainThreadId(openCard) : null}
+                onOpenThread={openThread}
+              />
+            ) : openThreadId ? (
+              <ThreadChat
+                threadId={openThreadId}
+                variant="compact"
+                layout="contained"
+                permissionPolicy="inherit"
+                className="h-full"
+              />
+            ) : null}
           </div>
         </aside>
       ) : null}
@@ -1398,6 +1542,15 @@ export default definePluginApp((app) => {
     icon: `${PLUGIN_ID}/mark`,
     path: "board",
     component: TreelanesBoard,
+  });
+  app.slots.experimental_tab({
+    id: "team",
+    title: "Team",
+    icon: `${PLUGIN_ID}/team`,
+    context: { kind: "thread" },
+    availability: "action",
+    layout: "flush",
+    component: ThreadTeamTab,
   });
   app.slots.settingsSection({
     id: "task-map",
