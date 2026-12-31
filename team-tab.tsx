@@ -118,12 +118,13 @@ function useAction() {
 }
 const Failure = ({ error }: { error: string | null }) => error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null;
 
-function ConfirmButton({ label, question, yes, busy, onConfirm }: { label: string; question: string; yes: string; busy: boolean; onConfirm(): void }) {
+function ConfirmButton({ label, question, note, yes, busy, onConfirm }: { label: string; question: string; note?: string; yes: string; busy: boolean; onConfirm(): void }) {
   const [asked, setAsked] = useState(false);
   if (!asked) return <Button variant="outline" size="sm" disabled={busy} onClick={() => setAsked(true)}>{label}</Button>;
   return <span className="inline-flex flex-wrap items-center gap-2 text-xs">{question}
     <Button autoFocus variant="destructive" size="sm" disabled={busy} onClick={() => { setAsked(false); onConfirm(); }}>{yes}</Button>
     <Button variant="ghost" size="sm" onClick={() => setAsked(false)}>Keep</Button>
+    {note ? <span className="basis-full text-muted-foreground">{note}</span> : null}
   </span>;
 }
 
@@ -172,7 +173,7 @@ function MemberRow({ member, status, editable, rpc, environmentId, refresh, onWr
         <div className="flex flex-wrap items-center gap-2">
           {editable && member.status !== "left" ? <Button variant="outline" size="sm" onClick={() => onWrite(member.name)}>Write</Button> : null}
           <Button variant="outline" size="sm" onClick={() => onRead(member.name)}>Show messages</Button>
-          {editable && !member.isLead && member.status !== "left" ? <ConfirmButton label="Remove" question={`Remove ${member.name}?`} yes="Remove" busy={remove.busy}
+          {editable && !member.isLead && member.status !== "left" ? <ConfirmButton label="Remove" question={`Remove ${member.name}?`} note="The thread finishes its present turn and stays in the worktree. Its open tasks go back to the list." yes="Remove" busy={remove.busy}
             onConfirm={() => void remove.run(async () => { await rpc.call("removeTeamMember", { environmentId, name: member.name }); await refresh(); })} /> : null}
         </div>
         <Failure error={remove.error} />
@@ -274,13 +275,15 @@ const TASK_STATUS: Record<TeamTaskView["status"], { rank: number; label: string 
 const hasEnded = (task: TeamTaskView) => task.status === "done" || task.status === "cancelled";
 
 function AssigneeOptions({ members }: { members: TeamMemberView[] }) {
-  return members.filter(member => member.status !== "left").map(member => <option key={member.name} value={member.name}>{personName(member.name)}</option>);
+  return [USER, ...members.filter(member => member.status !== "left").map(member => member.name)].map(name => <option key={name} value={name}>{personName(name)}</option>);
 }
 
 function TaskRow({ task, tasks, members, editable, change }: {
   task: TeamTaskView; tasks: TeamTaskView[]; members: TeamMemberView[]; editable: boolean; change(change: TeamTaskAction): Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const [result, setResult] = useState("");
   const action = useAction();
   const blockers = task.needs.filter(id => { const needed = tasks.find(item => item.id === id); return !needed || !hasEnded(needed); });
   return (
@@ -298,13 +301,23 @@ function TaskRow({ task, tasks, members, editable, change }: {
         {task.detail ? <p className="whitespace-pre-wrap break-words text-foreground">{task.detail}</p> : null}
         {task.result ? <p className="whitespace-pre-wrap break-words text-foreground">Result: {task.result}</p> : null}
         <p>Made by {personName(task.createdBy)}{task.needs.length ? `. Needs ${task.needs.map(id => `#${id}`).join(", ")}` : ""}</p>
-        {editable && !hasEnded(task) ? <div className="flex flex-wrap items-center gap-2">
+        {editable && !hasEnded(task) && ending ? <form className="space-y-2" onSubmit={event => {
+          event.preventDefault();
+          void action.run(() => change({ action: "done", id: task.id, ...(result.trim() ? { result } : {}) }));
+        }}>
+          <Labeled label="Result (optional)"><textarea autoFocus rows={2} maxLength={8000} className={cn(fieldClass, "resize-y py-1.5")} value={result} placeholder="Tasks that wait for this one get it" onChange={event => setResult(event.target.value)} /></Labeled>
+          <div className="flex gap-2"><Button type="submit" size="sm" disabled={action.busy}>{action.busy ? "Saving…" : "Mark as done"}</Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setEnding(false)}>Back</Button></div>
+        </form> : null}
+        {editable && !hasEnded(task) && !ending ? <div className="flex flex-wrap items-center gap-2">
           <select aria-label={`Give task ${task.id} to`} className={cn(fieldClass, "h-8 w-auto max-w-48")} disabled={action.busy} value={task.assignee ?? ""}
             onChange={event => { const to = event.target.value; if (to) void action.run(() => change({ action: "give", id: task.id, to })); }}>
             <option value="" disabled>Give to…</option>
-            {task.assignee && !members.some(member => member.name === task.assignee && member.status !== "left") ? <option value={task.assignee}>{personName(task.assignee)}</option> : null}
+            {task.assignee && task.assignee !== USER && !members.some(member => member.name === task.assignee && member.status !== "left") ? <option value={task.assignee}>{personName(task.assignee)}</option> : null}
             <AssigneeOptions members={members} />
           </select>
+          <Button variant="outline" size="sm" disabled={action.busy} onClick={() => setEnding(true)}>Done</Button>
+          {task.assignee ? <Button variant="outline" size="sm" disabled={action.busy} onClick={() => void action.run(() => change({ action: "release", id: task.id }))}>Release</Button> : null}
           <ConfirmButton label="Cancel task" question={`Cancel task ${task.id}?`} yes="Cancel task" busy={action.busy} onConfirm={() => void action.run(() => change({ action: "cancel", id: task.id }))} />
         </div> : null}
         <Failure error={action.error} />

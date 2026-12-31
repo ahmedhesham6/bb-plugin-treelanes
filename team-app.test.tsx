@@ -171,6 +171,7 @@ describe("Team tab: members, tasks and lessons", () => {
     fireEvent.click(slot.getByRole("button", { name: /^bo/ }));
     fireEvent.click(slot.getByRole("button", { name: "Remove" }));
     expect(calls("removeTeamMember")).toEqual([]);
+    expect(slot.getByText(/open tasks go back to the list/)).toBeTruthy();
     fireEvent.click(slot.getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(calls("removeTeamMember")).toEqual([{ environmentId: id, name: "bo" }]));
     slot.lifecycle.unmount();
@@ -220,6 +221,28 @@ describe("Team tab: members, tasks and lessons", () => {
     fireEvent.click(slot.getByRole("checkbox", { name: "#1 Schema" }));
     fireEvent.click(slot.getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(calls("changeTeamTask")[2].change).toEqual({ action: "create", title: "Docs", for: "ada", needs: [1] }));
+    slot.lifecycle.unmount();
+  });
+
+  it("releases a task for the user, and ends it with a result that a failure does not clear", async () => {
+    let fail = true;
+    const { slot, id, calls } = await open(() => teamView({ tasks: [{ id: 4, title: "Choose a name", detail: null, status: "claimed", assignee: "user", needs: [], createdBy: "ada", result: null, updatedAt: 1 }] }),
+      { changeTeamTask: ({ change }) => { if (change.action === "done" && fail) throw new Error("The host is away."); return { ok: true }; } });
+    fireEvent.click(slot.getByRole("button", { name: /^Tasks/ }));
+    fireEvent.click(slot.getByRole("button", { name: /Choose a name/ }));
+    expect((slot.getByRole("combobox", { name: "Give task 4 to" }) as HTMLSelectElement).selectedOptions[0]!.textContent).toBe("You");
+    fireEvent.click(slot.getByRole("button", { name: "Release" }));
+    await waitFor(() => expect(calls("changeTeamTask")).toEqual([{ environmentId: id, change: { action: "release", id: 4 } }]));
+    await waitFor(() => expect((slot.getByRole("button", { name: "Done" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(slot.getByRole("button", { name: "Done" }));
+    fireEvent.change(slot.getByRole("textbox", { name: "Result (optional)" }), { target: { value: "Treelanes" } });
+    fireEvent.click(slot.getByRole("button", { name: "Mark as done" }));
+    await slot.findByText("The host is away.");
+    expect((slot.getByRole("textbox", { name: "Result (optional)" }) as HTMLTextAreaElement).value).toBe("Treelanes");
+    fail = false;
+    fireEvent.click(slot.getByRole("button", { name: "Mark as done" }));
+    await waitFor(() => expect(calls("changeTeamTask")).toHaveLength(3));
+    expect(calls("changeTeamTask")[2].change).toEqual({ action: "done", id: 4, result: "Treelanes" });
     slot.lifecycle.unmount();
   });
 
