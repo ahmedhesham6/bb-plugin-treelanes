@@ -156,6 +156,12 @@ describe("a Setup Step with a team", () => {
   });
 });
 
+describe("a plan with a team", () => {
+  it("fails when it is saved if a member cannot run", async () => {
+    await expect(teamCard([{ name: "coder", responsibility: "Code", model: "gone" }])).rejects.toThrow(/Step build, team member coder: .*gone/);
+  });
+});
+
 describe("team messages", () => {
   it("reach a group, all, and the user, and refuse a name nobody has", async () => {
     const t = await teamCard([...pair, { name: "auditor", responsibility: "Audit", groups: ["checks"] }]);

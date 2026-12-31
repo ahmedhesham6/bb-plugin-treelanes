@@ -554,6 +554,7 @@ export default async function plugin(bb: BbPluginApi) {
       addPendingStageThreadLaunch.run(request.environment_id, state.stage, version);
       addWorktreeHistory.run(request.environment_id, state.stage, request.kind === "initial" ? "Automatic setup accepted" : "Bounded plan recovery accepted", "automation", version);
     },
+    checkTeams: (environmentId, projectId, plan) => teams.checkPlan(environmentId, projectId, plan.steps),
     listThreads: projectId => listThreads(projectId),
     retryThread: threadRetry.retry,
     disposed: () => disposed,

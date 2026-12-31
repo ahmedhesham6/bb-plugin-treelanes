@@ -1,5 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { holdsDispatch } from "./dispatch";
+import type { SetupStep } from "./setup-plan";
 import { resolveStepExecution, stepExecutionSchema, type ResolvedStepExecution } from "./step-execution";
 import {
   ALL, BOARD, LEAD, ORCHESTRATOR, USER,
@@ -146,9 +147,10 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
 
   // ---- Members
 
-  async function resolveExecution(environmentId: string, projectId: string, member: Pick<NewMember, "providerId" | "model" | "reasoningLevel" | "skills">): Promise<Execution> {
+  async function resolveExecution(environmentId: string, projectId: string, member: Pick<NewMember, "providerId" | "model" | "reasoningLevel" | "skills">,
+    planned?: Pick<Execution, "providerId" | "model" | "reasoningLevel">): Promise<Execution> {
     const owner = hooks.step(environmentId)?.ownerThreadId;
-    const lead = hooks.leadExecution(environmentId) ?? (owner ? await (async () => {
+    const lead = planned ?? hooks.leadExecution(environmentId) ?? (owner ? await (async () => {
       const [thread, options] = await Promise.all([bb.sdk.threads.get({ threadId: owner }), bb.sdk.threads.defaultExecutionOptions({ threadId: owner })]);
       return options?.model ? { providerId: thread.providerId, model: options.model, reasoningLevel: options.reasoningLevel } : null;
     })() : null);
@@ -159,12 +161,21 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     if (!model || !reasoningLevel) {
       const { models } = await bb.sdk.providers.models({ environmentId, providerId });
       const choice = model ? models.find(entry => entry.model === model || entry.id === model) : models.find(entry => entry.isDefault) ?? models[0];
-      model ??= choice?.model;
-      reasoningLevel ??= choice?.defaultReasoningEffort;
+      if (!choice) throw new Error(`Harness ${providerId} has no model ${model ?? "to choose"} in the live catalog.`);
+      model ??= choice.model;
+      reasoningLevel ??= choice.defaultReasoningEffort;
     }
     const { reason: _reason, ...resolved } = await resolveStepExecution(bb.sdk, { environmentId, projectId },
       stepExecutionSchema.parse({ providerId, model, reasoningLevel, skills: member.skills ?? [], reason: "Team Member." }));
     return resolved;
+  }
+
+  /** A plan whose members cannot run fails when it is saved, and not later when they start. */
+  async function checkPlan(environmentId: string, projectId: string, steps: readonly SetupStep[]) {
+    for (const step of steps) await eachLimited(step.team ?? [], STARTS_AT_ONCE, async member => {
+      try { await resolveExecution(environmentId, projectId, member, step.execution); }
+      catch (error) { throw new Error(`Step ${step.id}, team member ${member.name}: ${errorText(error)}`); }
+    });
   }
 
   function checkNames(team: TeamRow, added: readonly Pick<NewMember, "name" | "groups">[]) {
@@ -638,5 +649,5 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   const threadIds = (environmentId: string) => { const team = current(environmentId)?.team; return team ? membersOf(team).flatMap(member => member.thread_id ?? []) : []; };
 
   return { caller, memberCaller, addMembers, removeMember, changeGroups, send, changeTask, lessons, addLesson, removeLesson, working, cardTeam, view, agentView, context,
-    tick, cardsOf, follow, threadIds, checkExecution: resolveExecution, projectOf: async (environmentId: string) => (await bb.sdk.environments.get({ environmentId })).projectId };
+    tick, cardsOf, follow, threadIds, checkPlan, projectOf: async (environmentId: string) => (await bb.sdk.environments.get({ environmentId })).projectId };
 }

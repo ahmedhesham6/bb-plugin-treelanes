@@ -39,6 +39,7 @@ export function createSetupAutomation(bb: BbPluginApi, db: Db, hooks: {
   useInitiatingThread(): Promise<boolean>;
   choices(): Choices;
   commit(request: SetupRequest, plan: SetupPlan): void;
+  checkTeams(environmentId: string, projectId: string, plan: SetupPlan): Promise<void>;
   listThreads(projectId: string): Promise<Thread[]>;
   retryThread(threadId: string, environmentId: string, assignment: string, eligible: () => boolean, force?: boolean): Promise<void>;
   disposed(): boolean;
@@ -266,6 +267,7 @@ export function createSetupAutomation(bb: BbPluginApi, db: Db, hooks: {
     const active = job.kind === "recovery" ? plan.steps.findIndex(step => step.id === context.activeStepId) : 0;
     requireStepChoices(context.task, plan.steps.slice(Math.max(0, active)), hooks.choices());
     await Promise.all(plan.steps.map(step => resolveStepExecution(bb.sdk, { environmentId: job.environment_id, projectId: thread.projectId }, step.execution)));
+    await hooks.checkTeams(job.environment_id, thread.projectId, plan);
     fresh(job);
     if (hooks.disposed()) throw new Error("Plugin reloaded before setup submission.");
     return db.transaction(() => {
