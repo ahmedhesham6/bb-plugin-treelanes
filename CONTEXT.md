@@ -50,7 +50,9 @@ _Avoid_: GitHub Actions artifact
 **Setup Step**: One worker assignment with a stable ID, Worktree Stage, instructions, checks, and execution choices. Several Setup Steps can use the same Worktree Stage.
 
 **Team**: The Team Members of one Setup Step and its lead, who work at the same time, each with one responsibility, and write to each other directly. It ends with its step. Its talk stays readable.
-_Avoid_: swarm, crew
+_Avoid_: crew
+
+**Mode**: How the board does one Saved Task: **Workflow**, the template steps of its task kind with one worker each, or **Swarm**, one Setup Step named `work` whose Lead decides the Team and the order. The setting gives it to each new task; the user can choose another one for one task. A task keeps its mode when the setting changes.
 
 **Lead**: The Stage Owner of a step that has a Team. It submits the Completion Receipt. Messages between members do not pass through it.
 

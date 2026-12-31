@@ -4,7 +4,10 @@ import type { SetupPlan, SetupStep } from "./setup-plan";
 
 export const TASK_KINDS = ["feature", "bug-fix", "refactor", "perf"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
-type KindTask = { kind?: TaskKind; deliveryTarget?: "pr" | "local" };
+/** How the board does a task: the fixed steps of its kind, or one step whose lead forms its own team. A task without a mode is a workflow task. */
+export const MODES = ["workflow", "swarm"] as const;
+export type Mode = (typeof MODES)[number];
+export type KindTask = { kind?: TaskKind; mode?: Mode; deliveryTarget?: "pr" | "local" };
 type TemplateStep = Pick<SetupStep, "id" | "stage" | "title" | "instructions" | "checks"> & { skills: string[] };
 
 // bb's catalog ID for a skill in this plugin's skills/ folder. Names would
@@ -96,15 +99,26 @@ const templates: Record<TaskKind, TemplateStep[]> = {
   }, quality],
 };
 
-/** Template steps with skill names: each kind's own steps, then PR Watch for a PR target. */
-export function kindSteps(kind: TaskKind, deliveryTarget?: KindTask["deliveryTarget"]): TemplateStep[] {
-  return deliveryTarget === "pr" ? [...templates[kind], pr] : templates[kind];
+/** The one step of a swarm task. It keeps the checks and main skills of the kind's fixed steps; the lead decides who does what, and when. */
+export const SWARM_STEP = "work";
+const swarm = (kind: TaskKind = "feature"): TemplateStep => ({
+  id: SWARM_STEP, stage: "tdd", title: "Do the work as a swarm",
+  instructions: "You are the lead. Decide which agents the work needs, what each one is responsible for, their harness and model, and the order; change it while the work runs. Read /delivery's references/team.md, Lead a swarm.",
+  checks: [...new Set(templates[kind].flatMap(step => step.checks)),
+    "Each skill of this step was used on the final change: the evidence names who used it and what it found.",
+    "A Team Member who wrote none of the code did the strict review and the bug hunt, on another harness than the writer's when one is available."],
+  skills: [...new Set(templates[kind].flatMap(step => step.skills))].filter(name => !name.startsWith("principle-")),
+});
+
+/** Template steps with skill names: the swarm step or the kind's own steps, then PR Watch for a PR target. None for a workflow task without a kind. */
+export function templateSteps(task: KindTask): TemplateStep[] {
+  const steps = task.mode === "swarm" ? [swarm(task.kind)] : task.kind ? templates[task.kind] : [];
+  return steps.length && task.deliveryTarget === "pr" ? [...steps, pr] : steps;
 }
 
-/** Template Setup Steps for a task's kind, in order, with skill catalog IDs; none without a kind. */
+/** The template steps of a task, in order, with skill catalog IDs. */
 export function kindTemplate(task: KindTask): TemplateStep[] {
-  if (!task.kind) return [];
-  return kindSteps(task.kind, task.deliveryTarget).map(step => ({ ...step, checks: [...step.checks], skills: step.skills.map(name => skillId(name)) }));
+  return templateSteps(task).map(step => ({ ...step, checks: [...step.checks], skills: step.skills.map(name => skillId(name)) }));
 }
 
 /**
@@ -119,6 +133,7 @@ export function validateKindSteps(task: KindTask, plan: SetupPlan, active = -1, 
   const skipped = new Set(plan.skipped?.map(skip => skip.stepId));
   for (const stepId of skipped) {
     if (!template.some(step => step.id === stepId)) throw new Error(`Skipped step ${JSON.stringify(stepId)} is not a ${task.kind ?? "task kind"} template step.`);
+    if (stepId === SWARM_STEP) throw new Error(`Keep step "${SWARM_STEP}": it does the task in swarm mode.`);
   }
   const indexes = template.map(expected => plan.steps.findIndex(step => step.id === expected.id));
   const placed = indexes.reduce((last, index, t) => index >= 0 && index <= active ? t : last, -1);

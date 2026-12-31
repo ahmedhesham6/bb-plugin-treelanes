@@ -86,6 +86,11 @@ export function TaskMapSettings() {
         <h3 className="text-sm font-semibold text-foreground">Shared</h3>
         {map.shared.map(item => row(item.slot, item.title, item.detail, item.slot !== "titles"))}
       </section>
+      <section>
+        <h3 className="text-sm font-semibold text-foreground">Swarm</h3>
+        <p className="text-xs leading-5 text-muted-foreground">Used when a task runs as a swarm. The rows of the task kinds below apply to workflow tasks.</p>
+        {map.swarm.map(item => row(item.slot, item.title, item.detail))}
+      </section>
       {map.kinds.map(kind => (
         <section key={kind.kind}>
           <h3 className="text-sm font-semibold capitalize text-foreground">{kind.kind.replace("-", " ")}</h3>

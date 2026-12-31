@@ -601,6 +601,34 @@ describe("saved stage evidence", () => {
     expect(await next.harness.behavior.callRpc("getTaskMap", {})).toMatchObject({ choices });
   });
 
+  it.each([
+    { setting: "swarm", asked: undefined, step: "work" }, { setting: "swarm", asked: "workflow", step: "build" }, { setting: "workflow", asked: "swarm", step: "work" },
+  ] as const)("runs a new task as $asked when asked, else as the setting $setting", async ({ setting, asked, step }) => {
+    const t = await setup(false, { useInitiatingThread: true, mode: setting });
+    t.root.providerId = "codex";
+    const skills = kindTemplate({ kind: "feature", mode: "swarm", deliveryTarget: "pr" }).flatMap(item => item.skills);
+    t.harness.inspection.sdk.stub("skills.list", async () => ({ skills: [...new Set(skills)].map(id => ({ id, name: id, filePath: `/skills/${id}/SKILL.md`,
+      description: "Shipped", manageable: false, pluginId: "treelanes", provider: null, registrySkillId: null, scope: "plugin" })) }) as never);
+    t.harness.inspection.sdk.stub("providers.list", async () => [{ id: "codex", displayName: "Codex", available: true }, { id: "claude-code", displayName: "Claude", available: true }] as never);
+    await t.harness.behavior.callRpc("saveTaskMap", { choices: { "swarm/work": { providerId: "codex", model: "large" }, "swarm/member-2": { providerId: "claude-code", model: "small" }, "swarm/member-3": { providerId: "signed-out" } } });
+    const request = { stage: "tdd", task: { ...t.task, kind: "feature", deliveryTarget: "pr", ...(asked ? { mode: asked } : {}) } };
+    const first = await t.harness.behavior.callAgentTool("treelanes_deliver", request, t.agent);
+    // A later change of the setting changes neither this task nor a retry of its request.
+    await t.harness.behavior.setSettings({ mode: setting === "swarm" ? "workflow" : "swarm" });
+    expect(JSON.parse(String(await t.harness.behavior.callAgentTool("treelanes_deliver", request, t.agent))).id).toBe(JSON.parse(String(first)).requestId);
+    const mode = asked ?? setting;
+    expect((await t.context()).task.mode).toBe(mode);
+    expect((await t.context()).stepChoices).toEqual(mode === "swarm" ? { work: { providerId: "codex", model: "large" } } : {});
+    if (mode === "workflow") return;
+    const plan = (team: object[]) => ({ setup: { summary: "Swarm", steps: kindTemplate({ kind: "feature", mode, deliveryTarget: "pr" }).map(({ skills, ...item }) =>
+      ({ ...item, ...(item.id === "work" ? { team } : {}), execution: { providerId: "codex", model: "large", reasoningLevel: "high", skills, reason: "Fits." } })) } });
+    await expect(t.harness.behavior.callAgentTool("treelanes_apply_setup", plan([]), t.agent)).rejects.toThrow('Add a Team Member with {"providerId":"claude-code","model":"small"}');
+    await t.harness.behavior.callAgentTool("treelanes_apply_setup", plan([{ name: "reviewer", responsibility: "Try to break the change.", providerId: "claude-code", model: "small", reasoningLevel: "low" }]), t.agent);
+    await t.idle();
+    expect(t.requests.map(row => [row.providerId, row.model])).toEqual([["codex", "large"], ["claude-code", "small"]]);
+    expect((await t.context()).activeStep.id).toBe(step);
+  });
+
   it("lets a Saved Task step choice replace the Settings choice in the first plan and in plan recovery", async () => {
     const t = await setup(false, { useInitiatingThread: true });
     t.root.providerId = "codex";

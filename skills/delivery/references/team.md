@@ -19,6 +19,17 @@ A field you leave out comes from the lead's Execution Choice. Give `threadId` to
 
 New members share the card's worktree, so agree who edits which files. More members help when the parts are independent; each one costs its own context.
 
+## Lead a swarm
+
+In step `work` of a swarm task you are the lead, and there is no plan of steps to follow. The step's skills and checks say what must be true at the end; you decide who does it, and when.
+
+- Read the task and the code first. Start a member for each part that can go on without the others, and give each one the files or question that it alone owns. When the work is one small change, do it yourself.
+- Work at the same time as the members: take a part of your own. Members who are in the plan already run; give them real work from the start.
+- Choose a harness and model per member from `treelanes_catalog`. A member on another harness sees other faults, so use one for the review.
+- Start the reviewer when there is code to read, not at the very end. It wrote none of that code, tries to break it with real runs, and writes its findings to the member who owns the code. That member fixes and answers directly.
+- Add a member when a new part appears. Remove one when its part is done and nobody will need it.
+- Before the receipt, use each skill of the step on the final change, or have a member do it. The evidence names who used it and what it found.
+
 ## Messages
 
 `treelanes_message` takes `to` (member names, a group, `lead`, `user` or `all`) and `text`. It wakes each reader, also an idle one. A busy reader gets it in its running turn. Write what the reader needs to act, and skip thanks and receipts of messages. `user` shows in the card's Team tab.

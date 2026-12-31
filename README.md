@@ -224,6 +224,19 @@ Open Settings → Plugins → Treelanes.
 
 ![The task map in Settings, with a harness, model and effort for each step](docs/images/task-map.png)
 
+- **How new tasks run**: the mode of each new task.
+  - **Workflow** (default): the fixed steps of the task's kind, with one worker
+    for each step.
+  - **Swarm**: one step. You choose the model of the lead; the lead decides how
+    many agents to start, on which harness and model, and in which order. The
+    checks and main skills of the fixed steps still apply, and an agent who
+    wrote none of the code does the review.
+
+  Say "use swarm" or "use workflow" in a request to choose for one task. A
+  task keeps its mode when you change the setting.
+- **Task map, Swarm rows**: the model of the lead, and up to two agents that are
+  in every swarm, for example one on Codex and one on Antigravity. An agent
+  whose harness is not available is left out.
 - **Task map**: one row for each template step of each task kind (feature,
   bug fix, refactor, perf), plus rows for the orchestrator and automatic
   titles. Each row picks a harness, model, and effort from the live catalogs.

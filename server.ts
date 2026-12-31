@@ -10,7 +10,7 @@ import { nextDeliveryStage, requiredStageChecks } from "./delivery-plan";
 import { activeSetupStep, nextSetupStep, normalizeLegacyDeliveryStages, parallelGroup, preserveCompletedSteps, requirePrWatch, validateSetupRevision } from "./setup-plan";
 import { resolveStepExecution } from "./step-execution";
 import { noInput } from "./rpc-input";
-import { validateKindSteps } from "./task-kinds";
+import { MODES, validateKindSteps, type Mode } from "./task-kinds";
 import { createSetupAutomation, setupAutomationMigration } from "./setup-automation";
 import { dispatchHoldMessage, findDispatchHolder, holdsDispatch } from "./dispatch";
 import { createThreadRetry, threadRetryMigration } from "./thread-retry";
@@ -25,7 +25,7 @@ import { importMigration, importOldData } from "./import-data";
 import { cardTeamSchema, memberNameSchema, messageSchema, newMemberSchema, teamRpc, teamTaskSchema, USER } from "./team-contract";
 import { createTeams, teamMigration } from "./team";
 import { createParallelSteps, MAX_WAKES, parallelStepsMigration, type ParallelLaunch } from "./parallel-steps";
-import { choicesSchema, type Choices, liveCatalog, requireStepChoices, requireTemplateStepChoices, stepChoices, taskMapLayout, taskMapMigration, taskMapStore } from "./task-map";
+import { choicesSchema, type Choices, liveCatalog, requireStepChoices, requireTemplateStepChoices, stepChoices, swarmMembers, taskMapLayout, taskMapMigration, taskMapStore } from "./task-map";
 import {
   DEFAULT_STAGE,
   STAGE_IDS,
@@ -257,6 +257,14 @@ function isWorktreeThread(thread: ThreadRow): boolean {
 
 export default async function plugin(bb: BbPluginApi) {
   const settings = bb.settings.define({
+    mode: {
+      type: "select",
+      label: "How new tasks run",
+      description: "Workflow: fixed steps for each kind of task, with one worker each. Swarm: one lead that forms its own team. A task keeps the mode it started with. For one task, say \"use swarm\" or \"use workflow\" in your request.",
+      options: [...MODES],
+      experimental_optionLabels: { workflow: "Workflow", swarm: "Swarm" },
+      default: "workflow",
+    },
     startInDesign: { type: "boolean", label: "Wait in Design before automatic delivery", default: true },
     useInitiatingThread: { type: "boolean", label: "Use the initiating thread as orchestrator", default: true },
     autoAdvanceGrilling: {
@@ -576,6 +584,13 @@ export default async function plugin(bb: BbPluginApi) {
       teams.follow(request.environment_id, state.updated_at, version);
       addPendingStageThreadLaunch.run(request.environment_id, state.stage, version);
       addWorktreeHistory.run(request.environment_id, state.stage, request.kind === "initial" ? "Automatic setup accepted" : "Bounded plan recovery accepted", "automation", version);
+    },
+    swarmMembers: async (environmentId, task) => {
+      const members = swarmMembers(task, taskMap.read());
+      if (!Object.keys(members).length) return members;
+      // A harness that is signed out or has lost its model does not stop the task; health reports it.
+      const { problems } = await liveCatalog(bb.sdk, members, environmentId);
+      return Object.fromEntries(Object.entries(members).filter(([slot]) => !problems.some(problem => problem.slot === slot)));
     },
     checkTeams: (environmentId, projectId, plan) => teams.checkPlan(environmentId, projectId, plan.steps),
     listThreads: projectId => listThreads(projectId),
@@ -1228,8 +1243,11 @@ export default async function plugin(bb: BbPluginApi) {
     if (choicesChanged && boardWorker()) throw new Error("Only the orchestrator can change a step choice. Keep the saved stepChoices.");
     if (current.task?.deliveryTarget === "pr" && task.deliveryTarget && task.deliveryTarget !== "pr") throw new Error("Keep PR Watch as the delivery target. Pause the task if its authority changed.");
     task.deliveryTarget ??= current.task?.deliveryTarget;
+    task.mode ??= current.task?.mode;
+    const modeChanged = (task.mode ?? "workflow") !== (current.task?.mode ?? "workflow");
+    if (modeChanged && boardWorker()) throw new Error("Only the orchestrator can change the mode. Keep the saved mode.");
     // An unchanged choice stays valid, so a template or catalog change does not block later task updates.
-    if (choicesChanged || task.kind !== current.task?.kind) requireTemplateStepChoices(task);
+    if (choicesChanged || modeChanged || task.kind !== current.task?.kind) requireTemplateStepChoices(task);
     if (choicesChanged) await requireRunnableStepChoices(task, context.environmentId);
     requirePrWatch(task);
     normalizeLegacyDeliveryStages(task);
@@ -1322,7 +1340,8 @@ export default async function plugin(bb: BbPluginApi) {
     const initialStage = config.startInDesign && (!assigned || assigned.stage === "design") ? "design" : input.stage;
     const moved = await moveThreadWorktree(threadId, initialStage, "Automatic delivery requested", "agent");
     if (moved.blockedReason) throw new Error(moved.blockedReason);
-    await saveTaskContext(threadId, input.task);
+    // The run keeps the request as sent, so a retry after a change of the setting is still the same request.
+    await saveTaskContext(threadId, { ...input.task, mode: input.task.mode ?? config.mode as Mode });
     const job = setupAutomation.enqueue(worktree.environmentId, threadId, taskContextSchema.parse(input.task));
     await setupAutomation.tick(worktree.environmentId);
     return { queued: true, requestId: job.id, instruction: initialStage === "design" ? "This thread is the task orchestrator. Stay in Design and use /grilling. Automation starts after a checked design completion or an explicit user move to TDD." : "Read fresh context and follow the setup assignment in this thread. The board dispatches children after the plan is saved." };
@@ -1338,9 +1357,11 @@ export default async function plugin(bb: BbPluginApi) {
   // A Done card can take the next task of its Git Worktree. Earlier versions and receipts stay as history.
   async function startNextTask(threadId: string, env: string, { stage: asked, task: input }: z.infer<typeof automaticDeliverySchema>) {
     if (paused(env)) throw new Error("This worktree is paused. Ask the user to resume it before you deliver the next task.");
-    const stage = (await settings.get()).startInDesign ? "design" : asked;
+    const config = await settings.get();
+    const stage = config.startInDesign ? "design" : asked;
     const before = readWorktreeState.get(env) as WorktreeStateRow;
-    const task = taskContextSchema.parse({ ...input, deliveryTarget: input.deliveryTarget ?? "pr", setup: undefined, deliveryStages: undefined });
+    const request = taskContextSchema.parse({ ...input, deliveryTarget: input.deliveryTarget ?? "pr", setup: undefined, deliveryStages: undefined });
+    const task: TaskContext = { ...request, mode: request.mode ?? config.mode as Mode };
     if (task.stepChoices && !Object.keys(task.stepChoices).length) delete task.stepChoices;
     requireTemplateStepChoices(task);
     if (task.stepChoices) await requireRunnableStepChoices(task, env);
@@ -1370,7 +1391,7 @@ export default async function plugin(bb: BbPluginApi) {
       db.prepare("UPDATE worktree_cards SET stage = ?, updated_at = ?, active_step_id = NULL, owner_thread_id = ?, note = ? WHERE environment_id = ?")
         .run(stage, version, stage === "design" ? threadId : null, task.outcome.slice(0, 500), env);
       addWorktreeHistory.run(env, stage, "Next task after Done", "agent", version);
-      return setupAutomation.restart(env, threadId, task);
+      return setupAutomation.restart(env, threadId, request);
     })();
     bb.realtime.publish("board-changed", { environmentId: env, stage });
     await setupAutomation.tick(env);

@@ -4,7 +4,7 @@ import { requiredStageChecks } from "./delivery-plan";
 import { normalizeLegacyDeliveryStages, parallelGroup, requirePrWatch, setupPlanSchema, type SetupPlan, type SetupStep } from "./setup-plan";
 import type { TaskContext } from "./stage-evidence";
 import { DELIVERY_SKILL_INSTRUCTION, IMPLEMENTATION_GUIDE } from "./stage-prompts";
-import { kindTemplate, validateKindSteps } from "./task-kinds";
+import { kindTemplate, SWARM_STEP, validateKindSteps } from "./task-kinds";
 import type { Choices } from "./task-map";
 
 const operationalStages = new Set(["tdd", "quality", "simplify", "pr"]);
@@ -109,23 +109,29 @@ type SetupPromptInput = {
   stage: string;
   activeStepId: string | null;
   recoveryReason: string | null;
-  task?: Pick<TaskContext, "kind" | "deliveryTarget">;
+  task?: Pick<TaskContext, "kind" | "mode" | "deliveryTarget">;
   /** Binding choices for the kind's template steps, by step ID. */
   stepChoices?: Choices;
+  /** Agents that Settings puts in every swarm. */
+  swarmMembers?: Choices;
 };
 
 export function buildSetupPrompt(input: SetupPromptInput): string {
   const template = kindTemplate(input.task ?? {}).map(step =>
     input.stepChoices?.[step.id]?.providerId ? { ...step, execution: input.stepChoices[step.id] } : step);
+  const swarm = input.task?.mode === "swarm";
+  const members = Object.values(input.swarmMembers ?? {});
   return [
     DELIVERY_SKILL_INSTRUCTION,
     IMPLEMENTATION_GUIDE,
     "You are the persistent task orchestrator. Plan the complete saved outcome, with only needed steps and children. Read /delivery's references/orchestration.md.",
     "Read treelanes_get_context for the full saved task and treelanes_catalog for live execution choices. Choose execution values the live catalog lists. Submit treelanes_apply_setup, then end this turn. Do not edit product code.",
-    "Option: adjacent review steps can share a `parallel` name and run at once in one worktree.",
+    ...(swarm ? [] : ["Option: adjacent review steps can share a `parallel` name and run at once in one worktree."]),
     `Assignment: ${JSON.stringify({ environmentId: input.environmentId, requestId: input.requestId,
       taskRevision: input.taskRevision, stage: input.stage, activeStepId: input.activeStepId,
       recoveryReason: input.recoveryReason?.slice(0, 2048) ?? null })}`,
-    ...(template.length ? [`Task kind ${input.task!.kind}: first decide which template steps have real work in this task. Put each other step in the plan's skipped list with a reason. A change of a few lines of text, a prompt or a setting, with no code path to break, needs one step that makes and checks the change, and PR Watch; skip the rest. Copy the steps you keep in order with the same id, stage and checks, and put their skills in execution.skills. A template execution value comes from the Saved Task's stepChoices or the Settings task map and binds that step's providerId, model and reasoningLevel. You may edit title and instructions and add steps, checks and skills. Template: ${JSON.stringify(template)}`] : []),
+    ...(swarm ? [`This task uses swarm mode. Copy every template step below with the same id, stage and checks, put its skills in execution.skills, and add no other step: the worker of step ${SWARM_STEP} is the lead, and it decides the agents and the order while the work runs. A template execution value binds that step. ${
+      members.length ? `Give step ${SWARM_STEP} a team with one member for each of these choices, with exactly these values and a responsibility in this task that it can start on at once: ${JSON.stringify(members)}.`
+        : `Leave its team empty; the lead starts the members.`} Template: ${JSON.stringify(template)}`] : template.length ? [`Task kind ${input.task!.kind}: first decide which template steps have real work in this task. Put each other step in the plan's skipped list with a reason. A change of a few lines of text, a prompt or a setting, with no code path to break, needs one step that makes and checks the change, and PR Watch; skip the rest. Copy the steps you keep in order with the same id, stage and checks, and put their skills in execution.skills. A template execution value comes from the Saved Task's stepChoices or the Settings task map and binds that step's providerId, model and reasoningLevel. You may edit title and instructions and add steps, checks and skills. Template: ${JSON.stringify(template)}`] : []),
   ].join("\n");
 }

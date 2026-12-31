@@ -34,6 +34,10 @@ After saving, read context again. The returned `taskRevision` governs fresh evid
 
 Existing tasks may use `deliveryStages` and `stageChecks` instead of `setup`. Prefer `setup` alone. A matching legacy stage list is accepted and removed; a conflicting list needs correction. Legacy stage lists are ordered and unique; TDD includes Quality. Without either plan, the full chain applies.
 
+## Mode
+
+A task runs as a `workflow` (the fixed steps of its kind, one worker each) or as a `swarm` (one step, `work`, whose lead forms its own team). The Settings mode applies when you leave `mode` out. Set `"mode":"swarm"` or `"mode":"workflow"` only when the user asks for it for this task, and cite the request in `confirmations`. Save `kind` in both modes: it selects the checks and skills. Change the mode in Design, before setup planning.
+
 ## Step choice for one task
 
 When the user names a harness, model, or effort for a step of this task, save it in the task's `stepChoices` by template step ID:
@@ -42,7 +46,7 @@ When the user names a harness, model, or effort for a step of this task, save it
 {"kind":"bug-fix","stepChoices":{"fix":{"providerId":"catalog-provider-id","model":"catalog-model-id","reasoningLevel":"high"}}}
 ```
 
-Use the provider ID, the `model` value, and an effort that the model supports, exactly as `treelanes_catalog` lists them. An entry needs a `providerId`; an effort needs a model. Add a `confirmations` entry that cites the request. The entry replaces the Settings task map choice for that step in this task only, and the board binds the plan to it. A step ID that the kind's template does not have fails with the list of valid IDs.
+Use the provider ID, the `model` value, and an effort that the model supports, exactly as `treelanes_catalog` lists them. An entry needs a `providerId`; an effort needs a model. Add a `confirmations` entry that cites the request. The entry replaces the Settings task map choice for that step in this task only, and the board binds the plan to it. A swarm task has the step IDs `work` and `pr`. A step ID that the template does not have fails with the list of valid IDs.
 
 Add, change, or remove an entry only at the user's request. A recommendation or a worker result does not permit it. Save it in Design, before setup planning: a setup worker cannot change the task, and a board-dispatched stage worker cannot change a step choice. For a choice that applies to later tasks too, the user edits the task map in Settings.
 

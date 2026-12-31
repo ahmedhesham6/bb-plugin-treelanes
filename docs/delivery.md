@@ -104,6 +104,11 @@ type SetupStep = {
 - Saved task map choices bind the template steps that have not started. A
   `stepChoices` entry in the Saved Task replaces the choice for one step of
   that task. The [README](../README.md#settings) describes the task map.
+- A Saved Task with `mode: "swarm"` has the template step `work`, then PR Watch
+  for a PR target. `work` has the checks and main skills of the kind's fixed
+  steps, or of a feature without a kind. The first plan must give `work` a Team
+  Member for each agent that the task map puts in every swarm and that can run.
+  A task gets its mode from the setting at delivery and keeps it.
 - The board stores the resolved choice before dispatch.
   `execution.selectedSkills` holds skill references from board context. It
   limits no tools; the existing permission settings apply.
