@@ -97,6 +97,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   const membersChanged = (environmentId: string) => { changed(environmentId); bb.realtime.publish("board-changed", { environmentId }); };
   const readTeam = db.prepare("SELECT * FROM teams WHERE environment_id = ? AND stage_updated_at = ?");
   const readMembers = db.prepare("SELECT * FROM team_members WHERE team_id = ? AND left_at IS NULL ORDER BY id");
+  const stillJoined = db.prepare("SELECT 1 FROM team_members WHERE id = ? AND left_at IS NULL");
   const memberTitle = (team: TeamRow, member: MemberRow) => `Team ${member.name} [${team.environment_id}:${team.id}:${member.id}]`;
 
   function current(environmentId: string): { step: TeamStep; team: TeamRow | null } | null {
@@ -295,6 +296,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
         const parentThreadId = now.step.ownerThreadId ?? hooks.orchestrator(team.environment_id);
         if (!parentThreadId) throw new Error("The lead has not started.");
         const source = await bb.sdk.threads.defaultExecutionOptions({ threadId: parentThreadId });
+        if (hooks.disposed() || !stillJoined.get(member.id)) return;
         if (!isCurrent(team) || hooks.step(team.environment_id)?.paused) throw new Error("The step changed or paused before the member started.");
         const thread = await bb.sdk.threads.spawn({
           visibility: "visible", title, projectId: team.project_id, parentThreadId,
@@ -320,7 +322,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     if (!member) throw new Error(`The team has no member ${name}.`);
     const released = db.transaction(() => {
       db.prepare("UPDATE team_members SET left_at = ? WHERE id = ?").run(Date.now(), member.id);
-      db.prepare("UPDATE team_deliveries SET status = 'failed', error = 'The member left.' WHERE team_id = ? AND recipient = ? AND status = 'waiting'").run(team.id, name);
+      db.prepare("UPDATE team_deliveries SET status = 'failed', error = 'The member left.' WHERE team_id = ? AND recipient = ? AND status IN ('waiting', 'sending')").run(team.id, name);
       const tasks = db.prepare("SELECT id FROM team_tasks WHERE team_id = ? AND assignee = ? AND status = 'open'").all(team.id, name) as { id: number }[];
       db.prepare("UPDATE team_tasks SET assignee = NULL, updated_at = ? WHERE team_id = ? AND assignee = ? AND status = 'open'").run(Date.now(), team.id, name);
       return tasks.map(task => task.id);
@@ -397,14 +399,15 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
 
   async function stoppedByUser(threadId: string) {
     const [last] = await bb.sdk.threads.events.list({ threadId, types: ["turn/completed", "system/thread/interrupted", "client/turn/requested"], order: "desc", limit: "1" });
-    return last?.type === "system/thread/interrupted" && last.data.reason === "manual-stop";
+    return (last?.type === "system/thread/interrupted" && last.data.reason === "manual-stop") ||
+      (last?.type === "turn/completed" && last.data.status === "interrupted");
   }
 
   async function deliverTo(team: TeamRow, recipient: string) {
     const member = membersOf(team).find(row => row.name === recipient);
     const step = hooks.step(team.environment_id);
     const threadId = recipient === LEAD ? step?.ownerThreadId : recipient === ORCHESTRATOR ? hooks.orchestrator(team.environment_id) : member?.thread_id;
-    const mark = db.prepare("UPDATE team_deliveries SET status = ?, error = ? WHERE message_id = ? AND recipient = ?");
+    const mark = db.prepare("UPDATE team_deliveries SET status = ?, error = ? WHERE message_id = ? AND recipient = ? AND status != 'failed'");
     const rows = db.prepare(`SELECT m.*, d.attempts FROM team_deliveries d JOIN team_messages m ON m.id = d.message_id
       WHERE d.team_id = ? AND d.recipient = ? AND d.status = 'waiting' ORDER BY m.id`).all(team.id, recipient) as (MessageRow & { attempts: number })[];
     if (!rows.length) return;
@@ -417,7 +420,10 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
       const thread = await bb.sdk.threads.get({ threadId });
       if (!thread || thread.archivedAt || thread.deletedAt) { for (const row of rows) mark.run("failed", "Its thread is archived.", row.id, recipient); return; }
       // A stop by the user holds until the user writes or starts that thread again.
-      if (!holdsDispatch(thread) && !rows.some(row => row.sender === USER) && await stoppedByUser(threadId)) return;
+      if (thread.status === "stopping") return;
+      if (thread.status !== "active" && !rows.some(row => row.sender === USER) && await stoppedByUser(threadId)) return;
+      if (member && !stillJoined.get(member.id)) return;
+      if (recipient === LEAD && hooks.step(team.environment_id)?.ownerThreadId !== threadId) return;
       if (hooks.disposed() || !isCurrent(team) || hooks.step(team.environment_id)?.paused) return;
       const parts: string[] = [];
       let length = 0;

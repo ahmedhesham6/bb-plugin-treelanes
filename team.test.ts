@@ -298,3 +298,55 @@ describe("shared tasks and lessons", () => {
     expect((await t.tool("root", "lesson", { query: "node" })).lessons).toEqual([]);
   });
 });
+
+describe("changes while a team call waits for bb", () => {
+  it("does not deliver a message if the member leaves during the thread check", async () => {
+    const t = await teamCard(pair);
+    const tester = t.thread("tester");
+    tester.status = "idle";
+    t.harness.sdk.stub("threads.events.list", async () => {
+      await t.rpc("removeTeamMember", { name: "tester" });
+      return [];
+    });
+    const result = await t.tool(t.thread("coder").id, "message", { to: ["tester"], text: "Old work" });
+    expect(t.sentTo(tester.id)).toEqual([]);
+    expect(result.failedFor).toHaveLength(1);
+  });
+
+  it("does not retry a failed send to the next member with the same name", async () => {
+    const t = await teamCard(pair);
+    const send = t.bb.sdk.threads.send;
+    t.harness.sdk.stub("threads.send", async () => {
+      await t.rpc("removeTeamMember", { name: "tester" });
+      throw new Error("Send failed");
+    });
+    await t.tool(t.thread("coder").id, "message", { to: ["tester"], text: "Old work" });
+    t.harness.sdk.stub("threads.send", send);
+    await t.rpc("addTeamMembers", { members: [{ name: "tester", responsibility: "New work" }] });
+    expect((await t.view()).messages[0]?.failedFor).toEqual(["tester"]);
+    expect(t.sends).toHaveLength(0);
+  });
+
+  it("does not start a member removed while bb reads the lead options", async () => {
+    const t = await teamCard(undefined);
+    t.harness.sdk.stub("threads.defaultExecutionOptions", async () => {
+      await t.rpc("removeTeamMember", { name: "helper" });
+      return null;
+    });
+    await t.rpc("addTeamMembers", { members: [{ name: "helper", responsibility: "Help" }] });
+    expect(t.thread("helper")).toBeUndefined();
+  });
+
+  it("holds a message during a stop and after a turn ends as interrupted", async () => {
+    const t = await teamCard(pair);
+    const tester = t.thread("tester");
+    (tester as { status: string }).status = "stopping";
+    await t.tool(t.thread("coder").id, "message", { to: ["tester"], text: "Wait" });
+    tester.status = "idle";
+    t.lastEvent.set(tester.id, { type: "turn/completed", data: { status: "interrupted" } });
+    await t.reconcile();
+    expect(t.sentTo(tester.id)).toEqual([]);
+    await t.rpc("sendTeamMessage", { to: ["tester"], text: "Continue" });
+    expect(t.sentTo(tester.id)).toEqual([expect.stringMatching(/Wait[\s\S]*Continue/)]);
+  });
+});
