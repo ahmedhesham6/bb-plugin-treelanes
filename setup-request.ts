@@ -112,15 +112,15 @@ type SetupPromptInput = {
   task?: Pick<TaskContext, "kind" | "mode" | "deliveryTarget">;
   /** Binding choices for the kind's template steps, by step ID. */
   stepChoices?: Choices;
-  /** Agents that Settings puts in every swarm. */
-  swarmMembers?: Choices;
+  /** Reviewers that Settings puts in every swarm. */
+  swarmReviewers?: Choices;
 };
 
 export function buildSetupPrompt(input: SetupPromptInput): string {
   const template = kindTemplate(input.task ?? {}).map(step =>
     input.stepChoices?.[step.id]?.providerId ? { ...step, execution: input.stepChoices[step.id] } : step);
   const swarm = input.task?.mode === "swarm";
-  const members = Object.values(input.swarmMembers ?? {});
+  const reviewers = Object.values(input.swarmReviewers ?? {});
   return [
     DELIVERY_SKILL_INSTRUCTION,
     IMPLEMENTATION_GUIDE,
@@ -132,7 +132,7 @@ export function buildSetupPrompt(input: SetupPromptInput): string {
       recoveryReason: input.recoveryReason?.slice(0, 2048) ?? null })}`,
     ...(swarm && input.recoveryReason !== null ? [`This task uses swarm mode. Keep the completed steps and the saved team of step ${SWARM_STEP} as they are: the lead changes its own team while it runs.`]
       : swarm ? [`This task uses swarm mode. Copy every template step below with the same id, stage and checks, put its skills in execution.skills, and add no other step: the worker of step ${SWARM_STEP} is the lead, and it decides the agents and the order while the work runs. A template execution value binds that step. ${
-      members.length ? `Give step ${SWARM_STEP} a team with one member for each of these choices, with exactly these values and a responsibility in this task that it can start on at once: ${JSON.stringify(members)}.`
-        : `Leave its team empty; the lead starts the members.`} Template: ${JSON.stringify(template)}`] : template.length ? [`Task kind ${input.task!.kind}: first decide which template steps have real work in this task. Put each other step in the plan's skipped list with a reason. A change of a few lines of text, a prompt or a setting, with no code path to break, needs one step that makes and checks the change, and PR Watch; skip the rest. Copy the steps you keep in order with the same id, stage and checks, and put their skills in execution.skills. A template execution value comes from the Saved Task's stepChoices or the Settings task map and binds that step's providerId, model and reasoningLevel. You may edit title and instructions and add steps, checks and skills. Template: ${JSON.stringify(template)}`] : []),
+      reviewers.length ? `Give step ${SWARM_STEP} a team with one reviewer for each of these choices, with exactly these values, also when some are the same: ${JSON.stringify(reviewers)}. A reviewer writes none of the code; its responsibility says what it prepares while the others write.`
+        : `Leave its team empty; the lead starts the members, also the reviewer.`} Template: ${JSON.stringify(template)}`] : template.length ? [`Task kind ${input.task!.kind}: first decide which template steps have real work in this task. Put each other step in the plan's skipped list with a reason. A change of a few lines of text, a prompt or a setting, with no code path to break, needs one step that makes and checks the change, and PR Watch; skip the rest. Copy the steps you keep in order with the same id, stage and checks, and put their skills in execution.skills. A template execution value comes from the Saved Task's stepChoices or the Settings task map and binds that step's providerId, model and reasoningLevel. You may edit title and instructions and add steps, checks and skills. Template: ${JSON.stringify(template)}`] : []),
   ].join("\n");
 }

@@ -54,6 +54,8 @@ _Avoid_: crew
 
 **Mode**: How the board does one Saved Task: **Workflow**, the template steps of its task kind with one worker each, or **Swarm**, one Setup Step named `work` whose Lead decides the Team and the order. The setting gives it to each new task; the user can choose another one for one task. A task keeps its mode when the setting changes.
 
+**Reviewer row**: One entry of the Reviewers list in the Swarm settings. Each swarm starts one Team Member for each row; rows can repeat a harness or a model. A **worker row** is only a choice that the Lead can use, any number of times.
+
 **Lead**: The Stage Owner of a step that has a Team. It submits the Completion Receipt. Messages between members do not pass through it.
 
 **Team Member**: A thread in a Team, on any harness and model. The plan, the user, the lead or another member can start it or let an existing thread join, and it can leave while the step runs. An idle member costs nothing.

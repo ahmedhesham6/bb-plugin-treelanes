@@ -25,8 +25,9 @@ In step `work` of a swarm task you are the lead, and there is no plan of steps t
 
 - Read the task and the code first. Start a member for each part that can go on without the others, and give each one the files or question that it alone owns. When the work is one small change, do it yourself; you then need only the reviewer.
 - Work at the same time as the members: take a part of your own. Members who are in the plan already run; give them real work from the start.
-- Choose a harness and model per member from `treelanes_catalog`. A member on another harness sees other faults, so use one for the review.
-- Start the reviewer when there is code to read, not at the very end. It wrote none of that code, tries to break it with real runs, and writes its findings to the member who owns the code. That member fixes and answers directly.
+- Start workers on the choices in `swarmWorkers` of your context, any number on each, also several on one harness or model. When it is empty, choose from `treelanes_catalog`.
+- Reviewers in the plan already run. Without one, start one on another model than the writer's when there is code to read, not at the very end. A reviewer writes none of the code, tries to break it with real runs, and writes its findings to the member who owns the code. That member fixes and answers directly.
+- Several reviewers get the same change and work apart: they find different faults, also on one model. Keep each finding that a run proves, not only those that they agree on.
 - Do not let the whole team wait for one slow member. Give each job an end, and when a job holds up the others for minutes, take it over or give it to a member who is free.
 - Add a member when a new part appears. Remove one when its part is done and nobody will need it.
 - Before the receipt, use each skill of the step on the final change, or have a member do it. The evidence names who used it and what it found.

@@ -25,7 +25,8 @@ import { importMigration, importOldData } from "./import-data";
 import { cardTeamSchema, memberNameSchema, messageSchema, newMemberSchema, teamRpc, teamTaskSchema, USER } from "./team-contract";
 import { createTeams, teamMigration } from "./team";
 import { createParallelSteps, MAX_WAKES, parallelStepsMigration, type ParallelLaunch } from "./parallel-steps";
-import { choicesSchema, type Choices, liveCatalog, requireStepChoices, requireSwarmMembers, requireTemplateStepChoices, stepChoices, swarmMembers, taskMapLayout, taskMapMigration, taskMapStore } from "./task-map";
+import { swarmList } from "./swarm-lists";
+import { choicesSchema, type Choices, liveCatalog, requireStepChoices, requireSwarmReviewers, requireTemplateStepChoices, stepChoices, swarmReviewers, taskMapLayout, taskMapMigration, taskMapStore } from "./task-map";
 import {
   DEFAULT_STAGE,
   STAGE_IDS,
@@ -585,9 +586,9 @@ export default async function plugin(bb: BbPluginApi) {
       addPendingStageThreadLaunch.run(request.environment_id, state.stage, version);
       addWorktreeHistory.run(request.environment_id, state.stage, request.kind === "initial" ? "Automatic setup accepted" : "Bounded plan recovery accepted", "automation", version);
     },
-    swarmMembers: (environmentId, task, strict) => runnableSwarmMembers(environmentId, task).catch(error => {
+    swarmReviewers: (environmentId, task, strict) => runnableSwarmReviewers(environmentId, task).catch(error => {
       if (strict) throw error;
-      return swarmMembers(task, taskMap.read());
+      return swarmReviewers(task, taskMap.read());
     }),
     checkTeams: (environmentId, projectId, plan) => teams.checkPlan(environmentId, projectId, plan.steps),
     listThreads: projectId => listThreads(projectId),
@@ -1200,6 +1201,7 @@ export default async function plugin(bb: BbPluginApi) {
       requiredChecks: requiredStageChecks(state.stage, saved.task, activeStep?.id ?? state.active_step_id),
       nextStage: saved.task?.setup ? nextStep?.stage ?? null : nextDeliveryStage(state.stage, saved.task),
       paused: paused(environmentId),
+      ...(saved.task?.mode === "swarm" ? { swarmWorkers: Object.values(swarmList(taskMap.read(), "worker")) } : {}),
       ...(snapshot ? await teamContext(environmentId, threadId) : {}),
       ...(workspaceDigest ? { workspaceDigest } : {}) };
   }
@@ -1209,12 +1211,12 @@ export default async function plugin(bb: BbPluginApi) {
     return team ? { team } : {};
   }
 
-  /** The agents that Settings puts in every swarm. One whose harness is signed out or cannot load its models does not stop the task; health reports it. */
-  async function runnableSwarmMembers(environmentId: string, task: TaskContext) {
-    const members = swarmMembers(task, taskMap.read());
-    if (!Object.keys(members).length) return members;
-    const { problems } = await liveCatalog(bb.sdk, members, environmentId);
-    return Object.fromEntries(Object.entries(members).filter(([slot]) => !problems.some(problem => problem.slot === slot)));
+  /** The reviewers that Settings puts in every swarm. One whose harness is signed out or cannot load its models does not stop the task; health reports it. */
+  async function runnableSwarmReviewers(environmentId: string, task: TaskContext) {
+    const reviewers = swarmReviewers(task, taskMap.read());
+    if (!Object.keys(reviewers).length) return reviewers;
+    const { problems } = await liveCatalog(bb.sdk, reviewers, environmentId);
+    return Object.fromEntries(Object.entries(reviewers).filter(([slot]) => !problems.some(problem => problem.slot === slot)));
   }
 
   /** The mode of a new delivery: what the request says, else what the task already has, else the setting. The setting starts no swarm for a card that is past TDD. */
@@ -1276,7 +1278,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (task.setup) {
       const active = task.setup.steps.findIndex(step => step.id === state.active_step_id);
       validateKindSteps(task, task.setup, active, fixedSteps);
-      if (!current.task?.setup) requireSwarmMembers(task.setup.steps, await runnableSwarmMembers(context.environmentId, task));
+      if (!current.task?.setup) requireSwarmReviewers(task.setup.steps, await runnableSwarmReviewers(context.environmentId, task));
       // Settings bind steps that have not started; started and completed steps keep their choice.
       requireStepChoices(task, task.setup.steps.filter((step, index) => index >= active && !fixedSteps.has(step.id)), taskMap.read());
     }

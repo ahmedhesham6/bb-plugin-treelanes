@@ -107,7 +107,8 @@ type SetupStep = {
 - A Saved Task with `mode: "swarm"` has the template step `work`, then PR Watch
   for a PR target. `work` has the checks and main skills of the kind's fixed
   steps, or of a feature without a kind. The first plan must give `work` a Team
-  Member for each agent that the task map puts in every swarm and that can run.
+  Member for each reviewer row of the task map that can run, also when two rows
+  are the same. The lead reads the worker rows as `swarmWorkers` in context.
   A task gets its mode from the setting at delivery
   and keeps it. The setting does not start a swarm for a task that is delivered
   past TDD. `stageChecks` for TDD, Quality and Simplify all apply to `work`.

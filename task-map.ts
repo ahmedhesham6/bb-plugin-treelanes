@@ -2,6 +2,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { SetupStep } from "./setup-plan";
 import { REASONING_LEVELS } from "./step-execution";
+import { isSwarmListSlot, swarmList } from "./swarm-lists";
 import { SWARM_STEP, TASK_KINDS, templateSteps, type KindTask } from "./task-kinds";
 
 type Db = ReturnType<BbPluginApi["storage"]["database"]>;
@@ -26,16 +27,13 @@ export const taskStepChoicesSchema = z.record(z.string().min(1).max(64),
     .refine(choice => !choice.reasoningLevel || choice.model, "An effort needs a model."));
 type ChoiceTask = KindTask & { stepChoices?: Choices };
 
-/** Slots are "orchestrator", "titles", "<kind>/<step id>", "swarm/<step id>" and the MEMBER_SLOTS. */
+/** Slots are "orchestrator", "titles", "<kind>/<step id>", "swarm/<step id>", and "swarm/worker-<n>" and "swarm/reviewer-<n>" for the two lists. */
 export const choicesSchema = z.record(z.string().min(1).max(128), choiceSchema);
 export type Choices = Record<string, Choice>;
 
 export const taskMapMigration = `CREATE TABLE task_map_choices (
   slot TEXT PRIMARY KEY, provider_id TEXT NOT NULL, model TEXT, reasoning_level TEXT
 )`;
-
-/** Team Members that every swarm has, when the user picks a harness for them. */
-const MEMBER_SLOTS = ["swarm/member-2", "swarm/member-3"];
 
 /** The rows Settings shows, built from the task kind templates. */
 export function taskMapLayout() {
@@ -45,9 +43,12 @@ export function taskMapLayout() {
       { slot: "titles", title: "Automatic titles", detail: "Writes short sidebar titles when automatic titles are on." },
     ],
     swarm: [
-      { slot: `swarm/${SWARM_STEP}`, title: "Lead", detail: "The main model. It decides how many agents to start, and on which harness and model.", byLead: false },
-      ...MEMBER_SLOTS.map((slot, index) => ({ slot, title: `Always in the team: agent ${index + 2}`, detail: "Each swarm starts with an agent on this harness. Leave it open to let the lead decide.", byLead: true })),
-      { slot: "swarm/pr", title: "PR Watch", detail: "Only when the target is a pull request.", byLead: false },
+      { slot: `swarm/${SWARM_STEP}`, title: "Lead", detail: "The main model. It decides how many agents to start and what each one does." },
+      { slot: "swarm/pr", title: "PR Watch", detail: "Only when the target is a pull request." },
+    ],
+    swarmLists: [
+      { list: "worker" as const, title: "Workers", detail: "The lead starts any number of agents on each of these. With no row, it picks from all models." },
+      { list: "reviewer" as const, title: "Reviewers", detail: "Every swarm starts one agent for each row. Rows can repeat a harness or a model. With no row, the lead picks a reviewer." },
     ],
     kinds: TASK_KINDS.map(kind => ({
       kind,
@@ -83,7 +84,7 @@ export function stepChoices(task: ChoiceTask | null | undefined, choices: Choice
   const prefix = task?.mode === "swarm" ? "swarm/" : task?.kind ? `${task.kind}/` : null;
   if (!task || !prefix) return {};
   return { ...Object.fromEntries(Object.entries(choices).flatMap(([slot, choice]) =>
-    slot.startsWith(prefix) && !MEMBER_SLOTS.includes(slot) ? [[slot.slice(prefix.length), choice]] : [])), ...task.stepChoices };
+    slot.startsWith(prefix) && !isSwarmListSlot(slot) ? [[slot.slice(prefix.length), choice]] : [])), ...task.stepChoices };
 }
 
 /** Reject a template step that differs from its Saved Task choice or, without one, its Settings choice. */
@@ -100,19 +101,18 @@ export function requireStepChoices(task: ChoiceTask | null | undefined, steps: S
   }
 }
 
-/** The Settings choices for agents that every swarm has; none for a workflow task. */
-export function swarmMembers(task: ChoiceTask | null | undefined, choices: Choices): Choices {
-  return task?.mode === "swarm" ? Object.fromEntries(MEMBER_SLOTS.flatMap(slot => choices[slot]?.providerId ? [[slot, choices[slot]]] : [])) : {};
+/** The reviewers that every swarm has; none for a workflow task. */
+export function swarmReviewers(task: ChoiceTask | null | undefined, choices: Choices): Choices {
+  return task?.mode === "swarm" ? swarmList(choices, "reviewer") : {};
 }
 
-/** Reject a swarm step whose team leaves out an agent that Settings puts in every swarm. */
-export function requireSwarmMembers(steps: SetupStep[], members: Choices): void {
-  if (!Object.keys(members).length) return;
+/** Reject a swarm step whose team leaves out a reviewer from Settings. */
+export function requireSwarmReviewers(steps: SetupStep[], reviewers: Choices): void {
   const free = [...steps.find(step => step.id === SWARM_STEP)?.team ?? []];
   // The choice with the most values looks first, so an open choice does not take its only match.
-  for (const choice of Object.values(members).sort((a, b) => Object.keys(b).length - Object.keys(a).length)) {
+  for (const choice of Object.values(reviewers).sort((a, b) => Object.keys(b).length - Object.keys(a).length)) {
     const index = free.findIndex(member => (["providerId", "model", "reasoningLevel"] as const).every(field => !choice[field] || member[field] === choice[field]));
-    if (index < 0) throw new Error(`Add a Team Member with ${JSON.stringify(choice)} to step "${SWARM_STEP}". Settings puts it in every swarm.`);
+    if (index < 0) throw new Error(`Add a reviewer with ${JSON.stringify(choice)} to the team of step "${SWARM_STEP}". Settings asks for one Team Member for each reviewer row.`);
     free.splice(index, 1);
   }
 }

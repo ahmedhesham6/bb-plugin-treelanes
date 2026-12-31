@@ -2198,7 +2198,7 @@ describe("swarm mode", () => {
     return { ...t, call, apply: (setup: object) => call("treelanes_apply_setup", { setup }),
       deliver: async (task: object = {}, stage = "tdd") => JSON.parse(String(await call("treelanes_deliver", { stage, task: { ...t.task, kind: "feature", deliveryTarget: "pr", ...task } }))) as { requestId?: number; id?: number } };
   }
-  const reviewer = { "swarm/member-2": { providerId: "claude-code", model: "small" } };
+  const reviewer = { "swarm/reviewer-1": { providerId: "claude-code", model: "small" } };
 
   it("keeps Workflow as the mode of an install with no setting", async () => {
     const plain = await setup(false, { useInitiatingThread: true });
@@ -2217,20 +2217,32 @@ describe("swarm mode", () => {
   });
 
   it("starts the lead and each agent from Settings, and leaves out a harness that cannot run", async () => {
-    const t = await swarm({}, { ...reviewer, "swarm/member-3": { providerId: "signed-out" } });
+    const t = await swarm({}, { ...reviewer, "swarm/reviewer-2": { providerId: "signed-out" } });
     await t.deliver();
     expect(t.sends.length).toBe(1);
-    await expect(t.apply(plan())).rejects.toThrow('Add a Team Member with {"providerId":"claude-code","model":"small"} to step "work"');
+    await expect(t.apply(plan())).rejects.toThrow('Add a reviewer with {"providerId":"claude-code","model":"small"} to the team of step "work"');
     await t.apply(plan([member("reviewer")]));
     await t.idle();
     expect(t.requests.map(row => [row.providerId, row.model])).toEqual([["codex", "large"], ["claude-code", "small"]]);
   });
 
+  it("starts two reviewers on one harness and shows the lead the models for workers", async () => {
+    const row = { providerId: "claude-code", model: "small" };
+    const workers = [{ providerId: "codex", model: "small" }, { providerId: "codex", model: "large", reasoningLevel: "high" }];
+    const t = await swarm({}, { "swarm/reviewer-1": row, "swarm/reviewer-2": row, "swarm/worker-1": workers[0], "swarm/worker-2": workers[1] });
+    await t.deliver();
+    await expect(t.apply(plan([member("one")]))).rejects.toThrow("one Team Member for each reviewer row");
+    await t.apply(plan([member("one"), member("two")]));
+    await t.idle();
+    expect(t.requests.map(request => request.providerId)).toEqual(["codex", "claude-code", "claude-code"]);
+    expect((await t.context()).swarmWorkers).toEqual(workers);
+  });
+
   it("does not need an agent whose harness cannot load its models", async () => {
-    const t = await swarm({}, { "swarm/member-2": { providerId: "claude-code" } });
+    const t = await swarm({}, { "swarm/reviewer-1": { providerId: "claude-code" } });
     const models = await t.bb.sdk.providers.models({ providerId: "codex" });
     t.harness.inspection.sdk.stub("providers.models", async (input?: { providerId?: string }) => (input?.providerId === "claude-code" ? { ...models, models: [], modelLoadError: { message: "Sign in" } } : models) as never);
-    expect(await t.harness.behavior.callRpc("getTaskMap", {})).toMatchObject({ problems: [{ slot: "swarm/member-2" }] });
+    expect(await t.harness.behavior.callRpc("getTaskMap", {})).toMatchObject({ problems: [{ slot: "swarm/reviewer-1" }] });
     await t.deliver();
     await t.apply(plan());
   });
@@ -2284,13 +2296,13 @@ describe("swarm mode", () => {
     await expect(t.apply({ summary: "x", steps: [work, { ...work, id: "extra" }, pr] })).rejects.toThrow('Remove step "extra". A swarm task has only the steps work, pr');
     const manual = await swarm({}, reviewer);
     await manual.call("treelanes_move_card", { stage: "tdd" });
-    await expect(manual.call("treelanes_set_task", { ...manual.task, kind: "feature", deliveryTarget: "pr", mode: "swarm", setup: plan() })).rejects.toThrow("Add a Team Member");
+    await expect(manual.call("treelanes_set_task", { ...manual.task, kind: "feature", deliveryTarget: "pr", mode: "swarm", setup: plan() })).rejects.toThrow("Add a reviewer");
   });
 
   it("does not order the agents from Settings again in Plan Recovery", async () => {
     const t = await swarm({}, reviewer);
     await t.deliver();
-    expect(JSON.stringify(t.sends.at(-1))).toContain("a team with one member for each");
+    expect(JSON.stringify(t.sends.at(-1))).toContain("a team with one reviewer for each");
     await t.apply(plan([member("reviewer")]));
     await t.idle();
     const lead = t.threads[1]!;
@@ -2299,6 +2311,6 @@ describe("swarm mode", () => {
     await t.harness.behavior.runSchedule("reconcile-worktrees");
     const prompt = JSON.stringify(t.sends.at(-1));
     expect(prompt).toContain("Keep the completed steps and the saved team");
-    expect(prompt).not.toContain("a team with one member for each");
+    expect(prompt).not.toContain("a team with one reviewer for each");
   });
 });

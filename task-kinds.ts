@@ -106,7 +106,7 @@ const swarm = (kind: TaskKind = "feature"): TemplateStep => ({
   instructions: "You are the lead. Decide which agents the work needs, what each one is responsible for, their harness and model, and the order; change it while the work runs. Read /delivery's references/team.md, Lead a swarm.",
   checks: [...new Set(templates[kind].flatMap(step => step.checks)),
     "Each skill of this step was used on the final change: the evidence names who used it and what it found.",
-    "A Team Member who wrote none of the code did the strict review and the bug hunt, on another harness than the writer's when one is available."],
+    "A Team Member who wrote none of the code did the strict review and the bug hunt, on another model than the writer's when one is available."],
   skills: [...new Set(templates[kind].flatMap(step => step.skills))].filter(name => !name.startsWith("principle-")),
 });
 

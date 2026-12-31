@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useRpc } from "@get-bb/plugin-sdk/app";
 import type { rpcContract, TaskMapResult } from "./server";
+import { nextSwarmSlot, swarmList } from "./swarm-lists";
 import type { Choice, Choices } from "./task-map";
 import { stageLabel, type StageId } from "./workflow";
 import { Button } from "./components/ui/button";
@@ -8,9 +9,9 @@ import { Button } from "./components/ui/button";
 const CHOOSES = "Orchestrator chooses";
 const selectClass = "h-8 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-sm focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
 
-function ChoiceRow({ map, slot, title, detail, choice, open, effort = true, onChange }: {
-  map: TaskMapResult; slot: string; title: string; detail?: string; choice: Choice; open: string; effort?: boolean;
-  onChange(choice: Choice): void;
+function ChoiceRow({ map, slot, title, detail, choice, open = CHOOSES, openHarness = open, effort = true, onChange, onRemove }: {
+  map: TaskMapResult; slot: string; title: string; detail?: string; choice: Choice; open?: string; openHarness?: string; effort?: boolean;
+  onChange(choice: Choice): void; onRemove?(): void;
 }) {
   const models = choice.providerId ? map.models[choice.providerId] ?? [] : [];
   const model = models.find(candidate => candidate.model === choice.model);
@@ -26,11 +27,12 @@ function ChoiceRow({ map, slot, title, detail, choice, open, effort = true, onCh
       <div className="min-w-0">
         <div className="text-sm font-medium text-foreground">{title}</div>
         {detail ? <div className="text-xs leading-5 text-muted-foreground">{detail}</div> : null}
+        {onRemove ? <button type="button" aria-label={`Remove ${title}`} className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground" onClick={onRemove}>Remove</button> : null}
         {problem ? <div role="alert" className="mt-1 text-xs font-medium text-destructive">Unavailable: {problem}</div> : null}
       </div>
       <select aria-label={`${title} harness`} className={selectClass} value={choice.providerId ?? ""}
         onChange={event => onChange(event.target.value ? { providerId: event.target.value } : {})}>
-        <option value="">{open}</option>
+        <option value="">{openHarness}</option>
         {missingProvider ? <option value={choice.providerId}>{choice.providerId} (unavailable)</option> : null}
         {providers.map(provider => <option key={provider.id} value={provider.id}>{provider.name}{provider.available ? "" : " (unavailable)"}</option>)}
       </select>
@@ -64,8 +66,8 @@ export function TaskMapSettings() {
   }, [rpc]);
   if (!map) return <p className="text-sm text-muted-foreground">{status ?? "Loading the task map…"}</p>;
   const changed = JSON.stringify(draft) !== JSON.stringify(map.choices);
-  const row = (slot: string, title: string, detail?: string, effort = true, open = CHOOSES) => (
-    <ChoiceRow key={slot} map={map} slot={slot} title={title} detail={detail} effort={effort} open={open} choice={draft[slot] ?? {}}
+  const row = (slot: string, title: string, detail?: string, effort = true) => (
+    <ChoiceRow key={slot} map={map} slot={slot} title={title} detail={detail} effort={effort} choice={draft[slot] ?? {}}
       onChange={choice => { setStatus(null); setDraft(current => ({ ...current, [slot]: choice })); }} />
   );
   async function save() {
@@ -89,7 +91,22 @@ export function TaskMapSettings() {
       <section>
         <h3 className="text-sm font-semibold text-foreground">Swarm</h3>
         <p className="text-xs leading-5 text-muted-foreground">Used when a task runs as a swarm. The rows of the task kinds below apply to workflow tasks.</p>
-        {map.swarm.map(item => row(item.slot, item.title, item.detail, true, item.byLead ? "Lead decides" : CHOOSES))}
+        {map.swarm.map(item => row(item.slot, item.title, item.detail))}
+        {map.swarmLists.map(({ list, title, detail }) => {
+          const noun = title.slice(0, -1);
+          return (
+            <div key={list} role="group" aria-label={title} className="border-t border-border pt-3">
+              <div className="text-sm font-medium text-foreground">{title}</div>
+              <div className="text-xs leading-5 text-muted-foreground">{detail}</div>
+              {Object.keys(swarmList(draft, list)).map((slot, index) => (
+                <ChoiceRow key={slot} map={map} slot={slot} title={`${noun} ${index + 1}`} open="Lead decides" openHarness="Choose a harness" choice={draft[slot] ?? {}}
+                  onChange={choice => { setStatus(null); setDraft(current => ({ ...current, [slot]: choice })); }}
+                  onRemove={() => { setStatus(null); setDraft(({ [slot]: _removed, ...rest }) => rest); }} />
+              ))}
+              <Button size="sm" variant="outline" className="mb-3 mt-2" onClick={() => { setStatus(null); setDraft(current => ({ ...current, [nextSwarmSlot({ ...map.choices, ...current }, list)]: {} })); }}>Add {noun.toLowerCase()}</Button>
+            </div>
+          );
+        })}
       </section>
       {map.kinds.map(kind => (
         <section key={kind.kind}>
