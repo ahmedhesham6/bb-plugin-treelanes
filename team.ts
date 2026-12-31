@@ -588,11 +588,17 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   async function threadsOf(team: TeamRow, listed: readonly ListedThread[] = []) {
     const ids = [hooks.step(team.environment_id)?.ownerThreadId, ...membersOf(team).map(member => member.thread_id)].filter((id): id is string => Boolean(id));
     const known = new Map(listed.map(thread => [thread.id, thread]));
-    if (ids.filter(id => !known.has(id)).length > 3) for (const thread of await hooks.listThreads(team.project_id)) known.set(thread.id, thread);
+    const listOpen = async () => {
+      for (const thread of await hooks.listThreads(team.project_id)) known.set(thread.id, thread);
+    };
+    const many = ids.filter(id => !known.has(id)).length > 3;
+    if (many) await listOpen();
     await eachLimited(ids.filter(id => !known.has(id)), STARTS_AT_ONCE, async id => {
       const thread: Thread | null = await bb.sdk.threads.get({ threadId: id }).catch(() => null);
       if (thread) known.set(id, thread as ListedThread);
     });
+    // If a direct read failed, check the project list before treating its thread as gone.
+    if (!many && !listed.length && ids.some(id => !known.has(id))) await listOpen();
     return known;
   }
   function threadStatus(thread: ListedThread | undefined): TeamMemberView["status"] {

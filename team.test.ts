@@ -589,3 +589,21 @@ it("checks membership on the selected Worktree Card when changing its Team", asy
 it("checks planned group names as it does when a member joins", async () => {
   await expect(teamCard([...pair, { name: "checks", responsibility: "Look" }]).then(() => "accepted")).rejects.toThrow(/group/);
 });
+
+it("does not treat a failed thread lookup as proof that a member stopped", async () => {
+  const t = await teamCard(pair.slice(0, 1));
+  const coder = t.thread("coder");
+  coder.status = "idle";
+  await t.receipt(t.lead().id);
+  const read = t.snapshot.git.workspaceStatus;
+  t.snapshot.git.workspaceStatus = async input => {
+    coder.status = "active";
+    t.harness.sdk.stub("threads.get", async ({ threadId }: { threadId: string }) => {
+      if (threadId === coder.id) throw new Error("Read failed");
+      return t.threads.find(thread => thread.id === threadId);
+    });
+    return read(input);
+  };
+  await t.idle(t.lead().id);
+  expect(t.stage()).toBe("tdd");
+});
