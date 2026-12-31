@@ -188,13 +188,22 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     if (both) throw new Error(`${both} is the name of a member and of a group. Choose another name.`);
   }
 
+  function batchExecution(environmentId: string, projectId: string) {
+    const cache = new Map<string, Promise<Execution>>();
+    return (member: NewMember) => {
+      const key = JSON.stringify([member.providerId, member.model, member.reasoningLevel, member.skills]);
+      if (!cache.has(key)) cache.set(key, resolveExecution(environmentId, projectId, member));
+      return cache.get(key)!;
+    };
+  }
+
   const insertMember = db.prepare(`INSERT INTO team_members(team_id, name, responsibility, groups_json, thread_id, execution_json, status, error, joined_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
 
   async function addMembers(environmentId: string, added: NewMember[], by: string, callerThreadId?: string) {
     const team = await ensureTeam(environmentId);
     checkNames(team, added);
-    const cache = new Map<string, Promise<Execution>>();
+    const executionFor = batchExecution(environmentId, team.project_id);
     const prepared = await Promise.all(added.map(async member => {
       if (member.threadId) {
         const thread = await bb.sdk.threads.get({ threadId: member.threadId });
@@ -203,9 +212,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
         if (membersOf(team).some(row => row.thread_id === thread.id) || added.filter(row => row.threadId === thread.id).length > 1) throw new Error(`Thread ${thread.id} is already in the team.`);
         return { member, thread, execution: null };
       }
-      const key = JSON.stringify([member.providerId, member.model, member.reasoningLevel, member.skills]);
-      if (!cache.has(key)) cache.set(key, resolveExecution(environmentId, team.project_id, member));
-      return { member, thread: null, execution: await cache.get(key)! };
+      return { member, thread: null, execution: await executionFor(member) };
     }));
     db.transaction(() => {
       if (!isCurrent(team)) throw new Error("The step changed. Read fresh context and try again.");
@@ -229,8 +236,9 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     const team = await ensureTeam(environmentId);
     // A revised plan can add members. Do not start a member again after it left.
     const known = new Set((db.prepare("SELECT name FROM team_members WHERE team_id = ?").all(team.id) as { name: string }[]).map(row => row.name));
+    const executionFor = batchExecution(environmentId, team.project_id);
     const members = await Promise.all(now.step.planned.filter(member => !known.has(member.name)).map(async member => {
-      try { return { member, execution: await resolveExecution(environmentId, team.project_id, member), error: null }; }
+      try { return { member, execution: await executionFor(member), error: null }; }
       catch (error) { return { member, execution: null, error: errorText(error) }; }
     }));
     db.transaction(() => {
@@ -276,6 +284,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     // Only an earlier attempt can leave a thread the board does not know.
     const known = waiting.some(member => member.attempts)
       ? [...await hooks.listThreads(team.project_id), ...await hooks.listThreads(team.project_id, true)] : [];
+    const options = new Map<string, ReturnType<Sdk["threads"]["defaultExecutionOptions"]>>();
     await eachLimited(waiting, STARTS_AT_ONCE, async member => {
       const now = current(team.environment_id);
       if (hooks.disposed() || now?.team?.id !== team.id || now.step.paused || !member.execution_json) return;
@@ -297,7 +306,8 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
         const execution = JSON.parse(member.execution_json) as Execution;
         const parentThreadId = now.step.ownerThreadId ?? hooks.orchestrator(team.environment_id);
         if (!parentThreadId) throw new Error("The lead has not started.");
-        const source = await bb.sdk.threads.defaultExecutionOptions({ threadId: parentThreadId });
+        if (!options.has(parentThreadId)) options.set(parentThreadId, bb.sdk.threads.defaultExecutionOptions({ threadId: parentThreadId }));
+        const source = await options.get(parentThreadId)!;
         if (hooks.disposed() || !stillJoined.get(member.id)) return;
         if (!isCurrent(team) || hooks.step(team.environment_id)?.paused) throw new Error("The step changed or paused before the member started.");
         const thread = await bb.sdk.threads.spawn({

@@ -477,3 +477,16 @@ describe("changes to the Task Setup", () => {
     expect((await t.view()).team).toBeNull();
   });
 });
+
+describe("large teams", () => {
+  it("reads each shared Execution Choice and the lead options once per start", async () => {
+    const t = await teamCard(Array.from({ length: 100 }, (_, i) => ({ name: `m${i}`, responsibility: `Part ${i}` })), { start: false });
+    const sdk = t.harness.inspection.sdk;
+    const calls = sdk.calls.length;
+    await t.idle(t.planner.id);
+    expect(t.spawns.filter(row => row.title.startsWith("Team "))).toHaveLength(100);
+    const starts = sdk.calls.slice(calls);
+    expect(starts.filter(row => row.path === "providers.models").length).toBeLessThanOrEqual(2);
+    expect(starts.filter(row => row.path === "threads.defaultExecutionOptions").length).toBeLessThanOrEqual(2);
+  });
+});
