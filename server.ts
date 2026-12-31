@@ -21,7 +21,7 @@ import { buildStagePrompt, DEFAULT_STAGE_PROMPTS } from "./stage-prompts";
 import { setupProposalSchema } from "./setup-request";
 import { sidebar, sidebarMigrations } from "./sidebar/server";
 import { importMigration, importOldData } from "./import-data";
-import { cardTeamSchema, lessonSchema, memberNameSchema, messageSchema, newMemberSchema, teamRpc, teamTaskSchema, USER } from "./team-contract";
+import { cardTeamSchema, memberNameSchema, messageSchema, newMemberSchema, teamRpc, teamTaskSchema, USER } from "./team-contract";
 import { createTeams, teamMigration } from "./team";
 import { createParallelSteps, parallelStepsMigration, type ParallelLaunch } from "./parallel-steps";
 import { choicesSchema, type Choices, liveCatalog, requireStepChoices, requireTemplateStepChoices, stepChoices, taskMapLayout, taskMapMigration, taskMapStore } from "./task-map";
@@ -1183,9 +1183,8 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   async function teamContext(environmentId: string, threadId: string) {
-    const [team, projectId] = await Promise.all([teams.context(environmentId, threadId), teams.projectOf(environmentId)]);
-    const lessons = teams.lessons(projectId, "", 10).map(({ id, text }) => ({ id, text }));
-    return { ...(team ? { team } : {}), ...(lessons.length ? { lessons } : {}) };
+    const team = await teams.context(environmentId, threadId);
+    return team ? { team } : {};
   }
 
   /** A choice the live catalog cannot run fails here, in Design, and not later in setup planning. */
@@ -2034,7 +2033,6 @@ export default async function plugin(bb: BbPluginApi) {
     addTeamMembers: async ({ environmentId, members }) => { await teams.addMembers(environmentId, members, USER); return { ok: true as const }; },
     removeTeamMember: async ({ environmentId, name }) => { await teams.removeMember(environmentId, name, USER); return { ok: true as const }; },
     changeTeamTask: async ({ environmentId, change }) => { await teams.changeTask(environmentId, USER, change); return { ok: true as const }; },
-    removeLesson: async ({ environmentId, id }) => { teams.removeLesson(await teams.projectOf(environmentId), id); return { ok: true as const }; },
     getBoard: ({ projectId }) => getBoard(projectId),
     moveCard: ({ environmentId, stage, note }) =>
       moveWorktree(environmentId, stage, note, "panel"),
@@ -2194,15 +2192,6 @@ export default async function plugin(bb: BbPluginApi) {
     const self = await teams.memberCaller(threadId);
     return teams.changeTask(self.environmentId, self.name, change);
   }
-  const authorOf = async (threadId: string) => {
-    const { title, titleFallback } = await bb.sdk.threads.get({ threadId });
-    return (title ?? titleFallback ?? threadId).slice(0, 160);
-  };
-  async function lessonTool(threadId: string, projectId: string, { add, remove, query }: z.infer<typeof lessonSchema>) {
-    if (add) return { id: teams.addLesson(projectId, await authorOf(threadId), add) };
-    if (remove) { teams.removeLesson(projectId, remove); return { removed: remove }; }
-    return { lessons: teams.lessons(projectId, query) };
-  }
   bb.agents.registerTool({ name: "treelanes_team", description: "The team of the current Setup Step: its members with status, the shared tasks and the talk. Any member can add or remove members while the step runs; the step's worker is the lead. With no input it reads the team.",
     parameters: teamToolSchema,
     async execute(input, context) { return JSON.stringify(await teamTool(context.threadId, input)); },
@@ -2215,17 +2204,13 @@ export default async function plugin(bb: BbPluginApi) {
     parameters: z.object({ change: teamTaskSchema }).strict(),
     async execute({ change }, context) { return JSON.stringify(await teamTaskTool(context.threadId, change)); },
   });
-  bb.agents.registerTool({ name: "treelanes_lesson", description: "Lessons of this project for later workers. Add one short fact that cost time to learn and that the repository does not say. Remove one that is wrong. With no input it reads them.",
-    parameters: lessonSchema,
-    async execute(input, context) { return JSON.stringify(await lessonTool(context.threadId, context.projectId, input)); },
-  });
 
   // The setup worker gets only the skills its instructions name; board threads get every skill in skills/.
   bb.agents.configure(context => setupAutomation.isPlanner(context.thread.id, context.thread.title) ? {
     tools: ["treelanes_reopen", "treelanes_apply_setup", "treelanes_catalog", "treelanes_get_context", "treelanes_playbooks"], skills: ["delivery", "ponytail"],
     instructions: "Use /delivery as the persistent task orchestrator. Follow the current assignment: submit setup or guide the existing child. The board owns dispatch and card moves; do not edit product code.",
   } : ({
-    tools: ["treelanes_reopen", "treelanes_move_card", "treelanes_get_context", "treelanes_set_task", "treelanes_complete_stage", "treelanes_start", "treelanes_catalog", "treelanes_playbooks", "treelanes_deliver", "treelanes_recover", "treelanes_team", "treelanes_message", "treelanes_team_task", "treelanes_lesson"],
+    tools: ["treelanes_reopen", "treelanes_move_card", "treelanes_get_context", "treelanes_set_task", "treelanes_complete_stage", "treelanes_start", "treelanes_catalog", "treelanes_playbooks", "treelanes_deliver", "treelanes_recover", "treelanes_team", "treelanes_message", "treelanes_team_task"],
     skills: [...PLUGIN_SKILLS],
     instructions:
       "For Git Worktree delivery, use /delivery. Honor explicit workflow opt-outs. New tasks use treelanes_deliver once per task, also when this worktree's card is Done; a new task while its pull request is still open needs its own worktree. Existing workers follow fresh board context. The board owns dispatch and card moves after checked receipts. Keep the Design Gate, saved authority and user stops. Use review for external /code-review and done only after a verified PR merge. To settle finished threads, run `bb treelanes settle <thread-id ...>`; archive is a different action, so use it only when the user says archive.",
@@ -2239,7 +2224,6 @@ export default async function plugin(bb: BbPluginApi) {
       { name: "team", summary: "Read the team of the current step, or add and remove members", usage: `bb treelanes team ['{"add":[{"name":"tester","responsibility":"..."}]}']` },
       { name: "message", summary: "Write to team members, a group, lead, user or all", usage: `bb treelanes message '{"to":["tester"],"text":"..."}'` },
       { name: "team-task", summary: "Create, claim, give, release, end or cancel a shared task", usage: `bb treelanes team-task '{"action":"create","title":"...","for":"tester","needs":[1]}'` },
-      { name: "lesson", summary: "Read or save lessons of the project", usage: `bb treelanes lesson ['{"add":"..."}']` },
       { name: "start", summary: "Start the saved setup step once", usage: "bb treelanes start" },
       { name: "catalog", summary: "Read live setup choices", usage: "bb treelanes catalog [provider-id] [skill-query]" },
       { name: "playbooks", summary: "Read recent checked setups", usage: "bb treelanes playbooks [project-id]" },
@@ -2284,14 +2268,13 @@ export default async function plugin(bb: BbPluginApi) {
           })();
         return { exitCode: 0, stdout: `${JSON.stringify(result)}\n` };
       }
-      if (["team", "message", "team-task", "lesson"].includes(command)) {
+      if (["team", "message", "team-task"].includes(command)) {
         if (!context.threadId) return { exitCode: 2, stderr: "Run this command in a thread of the team.\n" };
         const threadId = context.threadId;
         const input = JSON.parse(args.join(" ") || "{}");
         const result = command === "team" ? await teamTool(threadId, teamToolSchema.parse(input))
           : command === "message" ? await messageTool(threadId, messageSchema.parse(input))
-          : command === "team-task" ? await teamTaskTool(threadId, teamTaskSchema.parse(input))
-          : await lessonTool(threadId, (await bb.sdk.threads.get({ threadId })).projectId, lessonSchema.parse(input));
+          : await teamTaskTool(threadId, teamTaskSchema.parse(input));
         return { exitCode: 0, stdout: `${JSON.stringify(result)}\n` };
       }
       if (command === "import") {

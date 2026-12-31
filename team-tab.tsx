@@ -20,7 +20,7 @@ import { cn } from "./lib/utils";
 
 type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
 type Scope = { teamId?: number; with?: string };
-type Section = "talk" | "members" | "tasks" | "lessons";
+type Section = "talk" | "members" | "tasks";
 
 const fieldClass = cn("w-full min-w-0 rounded-md border border-input bg-transparent px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50", COARSE_POINTER_TEXT_BASE_CLASS);
 const rowClass = "flex min-h-11 w-full min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
@@ -365,25 +365,6 @@ function Tasks({ view, editable, change }: { view: TeamView; editable: boolean; 
   );
 }
 
-function Lessons({ view, remove }: { view: TeamView; remove(id: number): Promise<void> }) {
-  const action = useAction();
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="space-y-1 px-3 py-2.5 text-xs text-muted-foreground"><p>Later workers in this project can read these lessons.</p><Failure error={action.error} /></div>
-      <ul aria-label="Lessons">{view.lessons.map(lesson => (
-        <li key={lesson.id} className="space-y-1.5 border-t border-border/60 px-3 py-2.5">
-          <p className="whitespace-pre-wrap break-words text-sm text-foreground">{lesson.text}</p>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>{personName(lesson.by)}, {new Date(lesson.at).toLocaleDateString()}</span>
-            <ConfirmButton label="Remove" question="Remove this lesson?" yes="Remove" busy={action.busy} onConfirm={() => void action.run(() => remove(lesson.id))} />
-          </div>
-        </li>
-      ))}</ul>
-      {view.lessons.length ? null : <p className={hintClass}>No lessons yet.</p>}
-    </div>
-  );
-}
-
 /** The Team tab of one Worktree Card. threadId is a thread of the card; its model is the first choice for a new member when no lead is known. */
 export function TeamTab({ environmentId, threadId, onOpenThread }: { environmentId: string; threadId: string | null; onOpenThread(threadId: string): void }) {
   const [scope, setScope] = useState<Scope>({});
@@ -422,7 +403,6 @@ export function TeamTab({ environmentId, threadId, onOpenThread }: { environment
   // A member who left is no longer in the list, but the reader may want their messages.
   const names = [...new Set([...view.members.map(member => member.name), ...view.messages.map(message => message.from), ...(scope.with ? [scope.with] : [])])]
     .filter(name => ![LEAD, USER, BOARD].includes(name)).sort();
-  const lessons = <Lessons view={view} remove={async id => { await rpc.call("removeLesson", { environmentId, id }); await refresh(); }} />;
 
   return (
     <section aria-label="Team" className="flex h-full min-h-0 flex-col bg-background text-foreground">
@@ -440,7 +420,7 @@ export function TeamTab({ environmentId, threadId, onOpenThread }: { environment
           {[stageLabel(view.team.stage as StageId), editable ? `${working} of ${members.length} working` : "Ended, read only", editable && waitingForTeam ? "Waiting for team" : ""].filter(Boolean).join(" · ")}
         </p> : null}
         {view.team ? <div role="group" aria-label="Team sections" className="flex rounded-md border border-border bg-muted/30 p-0.5">
-          {([["talk", "Talk", null], ["members", "Members", members.length], ["tasks", "Tasks", openTasks], ["lessons", "Lessons", view.lessons.length]] as const).map(([id, label, count]) => (
+          {([["talk", "Talk", null], ["members", "Members", members.length], ["tasks", "Tasks", openTasks]] as const).map(([id, label, count]) => (
             <Button key={id} variant={section === id ? "secondary" : "ghost"} className="h-8 min-w-0 flex-auto gap-1 px-1 text-xs" aria-pressed={section === id} onClick={() => setSection(id)}>
               {label}{count ? <span className="tabular-nums text-muted-foreground">{count}</span> : null}
             </Button>
@@ -452,7 +432,6 @@ export function TeamTab({ environmentId, threadId, onOpenThread }: { environment
       {!view.team ? <div className="min-h-0 flex-1 overflow-y-auto">
         <p className={hintClass}>{canAdd ? "This step has one worker. Add a member to start a team: its members work at the same time and write to each other." : "This card has no step that can take a team now." + (earlier.length ? " Choose an earlier team above to read it." : "")}</p>
         {canAdd ? addMember(null) : null}
-        {view.lessons.length ? lessons : null}
       </div> : null}
 
       {view.team ? <div className={cn("min-h-0 flex-1 flex-col", section === "talk" ? "flex" : "hidden")}>
@@ -479,7 +458,6 @@ export function TeamTab({ environmentId, threadId, onOpenThread }: { environment
         row={(member, status) => <MemberRow key={member.name} member={member} status={status} editable={editable} rpc={rpc} environmentId={environmentId} refresh={refresh} onOpenThread={onOpenThread}
           onWrite={name => write({ to: [name], replyTo: null })} onRead={name => { setScope({ ...(scope.teamId === undefined ? {} : { teamId: scope.teamId }), with: name }); setSection("talk"); }} />} /> : null}
       {view.team && section === "tasks" ? <Tasks view={view} editable={editable} change={async item => { await rpc.call("changeTeamTask", { environmentId, change: item }); await refresh(); }} /> : null}
-      {view.team && section === "lessons" ? lessons : null}
     </section>
   );
 }

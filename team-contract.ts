@@ -51,11 +51,6 @@ export const teamTaskSchema = z.discriminatedUnion("action", [
 ]);
 export type TeamTaskAction = z.infer<typeof teamTaskSchema>;
 
-export const lessonSchema = z.object({
-  add: z.string().trim().min(1).max(1000).optional().describe("One lesson that later workers in this project need."),
-  remove: z.number().int().positive().optional().describe("The number of a lesson that is wrong or old."),
-  query: z.string().trim().max(200).optional().describe("Words to find in the saved lessons."),
-}).strict();
 
 export type TeamMemberView = {
   name: string;
@@ -94,7 +89,6 @@ export type TeamTaskView = {
   result: string | null;
   updatedAt: number;
 };
-export type LessonView = { id: number; text: string; by: string; at: number };
 export type TeamView = {
   environmentId: string;
   /** Null when no Setup Step of this card has had a team. */
@@ -109,7 +103,6 @@ export type TeamView = {
   messages: TeamMessageView[];
   hasOlder: boolean;
   tasks: TeamTaskView[];
-  lessons: LessonView[];
 };
 /** The short form on the Worktree Card. Null when the current step has no team. */
 export const cardTeamSchema = z.object({
@@ -130,5 +123,4 @@ export const teamRpc = {
   addTeamMembers: { input: z.object({ ...card, members: z.array(newMemberSchema).min(1).max(100) }).strict(), output: ok },
   removeTeamMember: { input: z.object({ ...card, name: nameSchema }).strict(), output: ok },
   changeTeamTask: { input: z.object({ ...card, change: teamTaskSchema }).strict(), output: ok },
-  removeLesson: { input: z.object({ ...card, id: z.number() }).strict(), output: ok },
 };

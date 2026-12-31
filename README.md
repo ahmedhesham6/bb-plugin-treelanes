@@ -164,11 +164,11 @@ Open the Team tab on a Worktree Card to:
 - read the talk and write to one member, a group, or all. Your text reaches the
   member's thread, also when it is idle.
 - see each member's state, and add or remove members.
-- see and give the shared tasks, and remove lessons that are wrong.
+- see and give the shared tasks.
 
 An idle member costs nothing. A lead that waits for its members shows "Waiting
 for team", which is normal. The card moves after the lead's Completion Receipt,
-when no member works. Lessons stay with the project for later workers.
+when no member works.
 
 Review steps can also run at the same time: adjacent steps with one `parallel`
 name each have their own worker and receipt, and the card waits for all of them.

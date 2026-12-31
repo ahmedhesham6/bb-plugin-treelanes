@@ -2,7 +2,7 @@
 
 A Setup Step can have a team. The step's worker is the lead and the Stage Owner. Each other member is a thread of its own, on any harness and model, with one responsibility. All members work at the same time and write to each other directly. How the team shares and checks its work is the team's choice; the board keeps only its usual guards.
 
-Every tool below also runs in the shell with the same JSON: `bb treelanes team`, `message`, `team-task` and `lesson`.
+Every tool below also runs in the shell with the same JSON: `bb treelanes team`, `message` and `team-task`.
 
 ## Members
 
@@ -36,7 +36,3 @@ End your turn when you have nothing to do. An idle member costs nothing, and a m
 ## Receipt
 
 Only the lead submits the step's Completion Receipt, for the final files, after the members' work is in. The card moves when the receipt is saved, every member is idle, and no file changed after the receipt. The team ends with its step: members and talk stay readable in the Team tab.
-
-## Lessons
-
-`treelanes_lesson` with `add` saves one short fact for later workers in this project: something that cost time to learn and that the repository does not say. Fresh context shows the newest ones; `query` finds others. Remove a lesson that is wrong. A rule that belongs in the repository goes in the repository.

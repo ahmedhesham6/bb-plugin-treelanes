@@ -276,7 +276,7 @@ describe("team members", () => {
   });
 });
 
-describe("shared tasks and lessons", () => {
+describe("shared tasks", () => {
   it("lets one member claim a task, and wakes the owner of a task when the tasks it needs end", async () => {
     const t = await teamCard(pair);
     const [coder, tester, lead] = [t.thread("coder").id, t.thread("tester").id, t.lead().id];
@@ -295,17 +295,6 @@ describe("shared tasks and lessons", () => {
     expect(t.sentTo(tester)).toEqual([]);
     await change(lead, { action: "cancel", id: docs.id });
     expect(t.sentTo(tester)).toEqual([expect.stringMatching(new RegExp(`Task #${test.id} is ready for you: Test[\\s\\S]*In parser.ts`))]);
-  });
-
-  it("keeps lessons with the project for later workers", async () => {
-    const t = await teamCard(pair);
-    const { id } = await t.tool(t.thread("coder").id, "lesson", { add: "The build needs Node 22." });
-    await t.idle(t.thread("coder").id); await t.idle(t.thread("tester").id);
-    await t.receipt(t.lead().id); await t.idle(t.lead().id);
-    expect(t.stage()).toBe("quality");
-    expect((await t.tool(t.threads.at(-1)!.id, "get_context")).lessons).toEqual([{ id, text: "The build needs Node 22." }]);
-    await t.rpc("removeLesson", { id });
-    expect((await t.tool("root", "lesson", { query: "node" })).lessons).toEqual([]);
   });
 });
 

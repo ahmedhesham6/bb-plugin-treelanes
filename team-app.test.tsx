@@ -15,7 +15,7 @@ const message = (id: number, from: string, to: string[], over: Partial<TeamMessa
 const teamView = (over: Partial<TeamView> = {}): TeamView => ({
   environmentId: "env", team: { id: 1, title: "Build the API", stage: "tdd", current: true }, earlier: [], canStart: true, paused: false,
   members: [member("lead"), member("ada", { status: "working" }), member("bo", { groups: ["review"] })],
-  messages: [message(1, "ada", ["bo"]), message(2, "bo", ["ada"], { replyTo: 1 })], hasOlder: false, tasks: [], lessons: [], ...over,
+  messages: [message(1, "ada", ["bo"]), message(2, "bo", ["ada"], { replyTo: 1 })], hasOlder: false, tasks: [], ...over,
 });
 type Calls = Record<string, (input: any) => unknown>;
 let count = 0;
@@ -149,7 +149,7 @@ describe("Team tab: the talk", () => {
   });
 });
 
-describe("Team tab: members, tasks and lessons", () => {
+describe("Team tab: members and tasks", () => {
   it("shows 50 members in one list, those who need the user and those who work first, and finds one", async () => {
     const members = [member("lead"), ...Array.from({ length: 50 }, (_, index) => member(`m${String(index).padStart(2, "0")}`, { status: index === 49 ? "waiting-for-input" : index > 45 ? "working" : "idle" }))];
     const { slot } = await open(() => teamView({ members }), { removeTeamMember: () => ({ ok: true }) });
@@ -246,11 +246,11 @@ describe("Team tab: members, tasks and lessons", () => {
     slot.lifecycle.unmount();
   });
 
-  it("reads an earlier team without any way to change it, and can still remove a lesson", async () => {
+  it("reads an earlier team without any way to change it", async () => {
     const earlier = [{ id: 1, title: "Build the API", stage: "tdd" }];
-    const { slot, id, calls } = await open(() => (input: any) => input.teamId
-      ? teamView({ team: { id: 1, title: "Build the API", stage: "tdd", current: false }, earlier, lessons: [{ id: 7, text: "Seed the database first.", by: "ada", at: 1 }] })
-      : teamView({ team: null, earlier, canStart: false, members: [], messages: [] }), { removeLesson: () => ({ ok: true }) });
+    const { slot } = await open(() => (input: any) => input.teamId
+      ? teamView({ team: { id: 1, title: "Build the API", stage: "tdd", current: false }, earlier })
+      : teamView({ team: null, earlier, canStart: false, members: [], messages: [] }));
     fireEvent.change(slot.getByRole("combobox", { name: "Team to show" }), { target: { value: "1" } });
     await slot.findByText("Text 1");
     expect(slot.queryByRole("textbox", { name: "Message to the team" })).toBeNull();
@@ -259,10 +259,6 @@ describe("Team tab: members, tasks and lessons", () => {
     expect(slot.queryByRole("button", { name: "Add" })).toBeNull();
     fireEvent.click(slot.getByRole("button", { name: /^bo/ }));
     expect(slot.queryByRole("button", { name: "Remove" })).toBeNull();
-    fireEvent.click(slot.getByRole("button", { name: /^Lessons/ }));
-    fireEvent.click(slot.getByRole("button", { name: "Remove" }));
-    fireEvent.click(slot.getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(calls("removeLesson")).toEqual([{ environmentId: id, id: 7 }]));
     slot.lifecycle.unmount();
   });
 });

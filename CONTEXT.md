@@ -60,10 +60,7 @@ _Avoid_: swarm, crew
 
 **Waiting for team**: The state of an idle lead while a member works. It is normal: the board sends no continuation and reports no fault.
 
-**Team tab**: The view on a Worktree Card where the user reads the talk of a Team, writes in it, and sees its members, Shared Tasks and Lessons.
-
-**Lesson**: A short fact that a worker saves for later workers in the same project. Fresh context shows the newest ones.
-_Avoid_: memory
+**Team tab**: The view on a Worktree Card where the user reads the talk of a Team, writes in it, and sees its members and Shared Tasks.
 
 **Parallel Group**: Two or more adjacent Setup Steps of one Worktree Stage that run at the same time in one Git Worktree. Each step has its own worker and Completion Receipt. The first step's worker is the Stage Owner. The card moves on when every step has a receipt for the current files and Saved Task. When files change after a receipt, the board wakes that step's worker to check the change. PR Watch is never in a Parallel Group.
 _Avoid_: team, which is several workers in one Setup Step

@@ -4,7 +4,7 @@ import type { SetupStep } from "./setup-plan";
 import { resolveStepExecution, stepExecutionSchema, type ResolvedStepExecution } from "./step-execution";
 import {
   ALL, BOARD, LEAD, ORCHESTRATOR, USER,
-  type LessonView, type NewMember, type NewMessage, type TeamMemberView, type TeamMessageView, type TeamTaskAction, type TeamTaskView, type TeamView,
+  type NewMember, type NewMessage, type TeamMemberView, type TeamMessageView, type TeamTaskAction, type TeamTaskView, type TeamView,
 } from "./team-contract";
 
 type Db = ReturnType<BbPluginApi["storage"]["database"]>;
@@ -56,11 +56,7 @@ CREATE TABLE team_tasks (
   status TEXT NOT NULL DEFAULT 'open', assignee TEXT, needs_json TEXT NOT NULL,
   created_by TEXT NOT NULL, result TEXT, updated_at INTEGER NOT NULL
 );
-CREATE INDEX team_tasks_team_idx ON team_tasks(team_id, status);
-CREATE TABLE team_lessons (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, text TEXT NOT NULL, author TEXT NOT NULL, at INTEGER NOT NULL
-);
-CREATE INDEX team_lessons_project_idx ON team_lessons(project_id, id);`;
+CREATE INDEX team_tasks_team_idx ON team_tasks(team_id, status);`;
 
 const TEAM_STAGES = ["tdd", "quality", "simplify", "review", "pr"];
 const START_ATTEMPTS = 3;
@@ -303,11 +299,11 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
       groupsOf(member).length ? `Your groups: ${groupsOf(member).join(", ")}` : "",
       `Also in the team: lead${others.slice(0, 40).map(other => `; ${other.name} (${other.responsibility.replace(/\s+/g, " ").slice(0, 80)})`).join("")}${others.length > 40 ? `; and ${others.length - 40} more` : ""}.`,
       execution.selectedSkills.length ? `Read these skills first: ${JSON.stringify(execution.selectedSkills)}` : "",
-      "Read treelanes_get_context for the Saved Task, and treelanes_team for the members, the shared tasks, the talk and the lessons of this project. Stay in the scope and allowed actions of the Saved Task.",
+      "Read treelanes_get_context for the Saved Task, and treelanes_team for the members, the shared tasks and the talk. Stay in the scope and allowed actions of the Saved Task.",
       "Write to any member, a group, lead, user or all with treelanes_message. It reaches their thread, also when they are idle. Each message wakes each reader and costs tokens, so write what changes their work. Share work with treelanes_team_task: create, claim, give, or let a task wait for others.",
       "The team shares this worktree: agree who edits which files. End your turn when you have nothing to do. A message, or a task that is ready for you, wakes you, so never poll or sleep. An idle member costs nothing.",
       "When your part is finished, tell the member who needs it. The board moves the card after the lead's receipt, when no member works.",
-      "Without these tools, use the shell: bb treelanes team | message | team-task | lesson, each with the same JSON.",
+      "Without these tools, use the shell: bb treelanes team | message | team-task, each with the same JSON.",
     ].filter(Boolean).join("\n");
   }
 
@@ -575,21 +571,6 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     return result;
   }
 
-  // ---- Lessons
-
-  function lessons(projectId: string, query = "", limit = 50): LessonView[] {
-    const rows = db.prepare("SELECT id, text, author AS by, at FROM team_lessons WHERE project_id = ? ORDER BY id DESC").all(projectId) as LessonView[];
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return rows.filter(row => words.every(word => row.text.toLowerCase().includes(word))).slice(0, limit);
-  }
-  function addLesson(projectId: string, by: string, text: string) {
-    const same = db.prepare("SELECT id FROM team_lessons WHERE project_id = ? AND text = ?").get(projectId, text) as { id: number } | undefined;
-    return same?.id ?? Number(db.prepare("INSERT INTO team_lessons(project_id, text, author, at) VALUES (?, ?, ?, ?)").run(projectId, text, by, Date.now()).lastInsertRowid);
-  }
-  function removeLesson(projectId: string, id: number) {
-    if (db.prepare("DELETE FROM team_lessons WHERE id = ? AND project_id = ?").run(id, projectId).changes !== 1) throw new Error(`This project has no lesson #${id}.`);
-  }
-
   // ---- State
 
   /** The threads of the lead and the members. A pass gives the threads it already listed. */
@@ -683,7 +664,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     return { environmentId, team: team && { id: team.id, title: team.title, stage: team.stage, current: team.id === now?.team?.id },
       earlier: all.filter(row => row.id !== now?.team?.id).map(({ id, title, stage }) => ({ id, title, stage })), canStart, paused: now?.step.paused ?? false,
       members: team ? views(team, await threadsOf(team)) : [], ...(team ? messageViews(team, options) : { messages: [], hasOlder: false }),
-      tasks: team ? taskViews(readTasks(team)) : [], lessons: lessons(projectId) };
+      tasks: team ? taskViews(readTasks(team)) : [] };
   }
 
   /** What an agent reads: the team without the long parts it did not ask for. */
@@ -753,6 +734,6 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   const follow = (environmentId: string, from: number, to: number) => db.prepare("UPDATE OR IGNORE teams SET stage_updated_at = ?, planned_at = NULL WHERE environment_id = ? AND stage_updated_at = ?").run(to, environmentId, from);
   const threadIds = (environmentId: string) => { const team = current(environmentId)?.team; return team ? membersOf(team).flatMap(member => member.thread_id ?? []) : []; };
 
-  return { caller, memberCaller, addMembers, removeMember, changeGroups, send, changeTask, lessons, addLesson, removeLesson, working, cardTeam, view, agentView, context, enroll,
-    tick, cardsOf, follow, threadIds, checkPlan, projectOf: async (environmentId: string) => (await bb.sdk.environments.get({ environmentId })).projectId };
+  return { caller, memberCaller, addMembers, removeMember, changeGroups, send, changeTask, working, cardTeam, view, agentView, context, enroll,
+    tick, cardsOf, follow, threadIds, checkPlan };
 }
