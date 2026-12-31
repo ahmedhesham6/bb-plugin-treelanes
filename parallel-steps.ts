@@ -32,7 +32,7 @@ type Card = {
   ownerRuns: boolean;
   ownerReceipt: { taskRevision: number; evidence: CompletionEvidence } | null;
 };
-export type ParallelLaunch = { step: SetupStep; title: string; execution: string | null; saveExecution(json: string): void };
+export type ParallelLaunch = { step: SetupStep; taskRevision: number; title: string; execution: string | null; saveExecution(json: string): void };
 
 const hasReceipt = (row: Row | undefined): row is Row & { task_revision: number; evidence_json: string } =>
   Boolean(row?.evidence_json && row.task_revision !== null && !row.blocked_reason);
@@ -142,7 +142,7 @@ export function createParallelSteps(bb: BbPluginApi, db: Db, hooks: {
       try {
         // Only an earlier attempt can leave an orphan worker, which may since be archived.
         const thread = (earlierAttempt ? open.find(mine) ?? (await hooks.listThreads(environmentId, true)).find(mine) : undefined) ??
-          await hooks.spawn(environmentId, card, { step, title, execution: row?.execution_json ?? null,
+          await hooks.spawn(environmentId, card, { step, taskRevision: card.revision, title, execution: row?.execution_json ?? null,
             saveExecution: json => update(environmentId, card.updatedAt, step.id, { execution_json: json }) }, open);
         if (!hooks.disposed()) await started(environmentId, card, step.id, thread.id);
       } catch (error) {
@@ -211,7 +211,7 @@ export function createParallelSteps(bb: BbPluginApi, db: Db, hooks: {
         if (blocker) {
           if (options.waits || !options.auto || blocker.waitingForUser || !blocker.evidence.decisionsResolved) continue;
           const stands = () => same() && blockerOf(environmentId, step.id)?.recordedAt === blocker.recordedAt;
-          if (blocker.evidence.nextAction) await hooks.repair.continueRepair(environmentId, blocker.evidence, stands);
+          if (blocker.evidence.nextAction) await hooks.repair.continueRepair(environmentId, blocker.evidence, step.id, stands);
           else if (options.orchestratorId && hooks.asksOrchestrator(card)) await hooks.continuation.help(options.orchestratorId, threadId, environmentId, id, blocker.reason, stands);
           continue;
         }
@@ -228,10 +228,14 @@ export function createParallelSteps(bb: BbPluginApi, db: Db, hooks: {
     }
   }
 
-  /** True while the worker runs, has input that waits, or has a failed turn that needs a retry. */
+  /** True while the worker runs, has input that waits, or has a failed turn that needs a retry. A deleted thread does none of these. */
   async function busy(threadId: string) {
-    const worker = await bb.sdk.threads.get({ threadId });
-    return Boolean(worker && (holdsDispatch(worker) || worker.status === "error")) || (await bb.sdk.threads.interactions.list({ threadId })).length > 0 ||
+    const worker = await bb.sdk.threads.get({ threadId }).catch(error => {
+      if (/\b404\b/.test(String(error))) return null;
+      throw error;
+    });
+    if (!worker) return false;
+    return holdsDispatch(worker) || worker.status === "error" || (await bb.sdk.threads.interactions.list({ threadId })).length > 0 ||
       (await bb.sdk.threads.queuedMessages.list({ threadId })).length > 0;
   }
 
@@ -270,8 +274,13 @@ export function createParallelSteps(bb: BbPluginApi, db: Db, hooks: {
         continue;
       }
       problem(`${change} after this step's receipt. Its worker must check the change and submit again.`);
-      await hooks.continuation.resume(threadId, environmentId, card.stage, `${prefix}${card.revision}:${digest}`, same, false,
-        `${change} after your receipt for step ${JSON.stringify(step.id)}, so that receipt is stale. Read fresh treelanes_get_context, check what changed against your step, rerun the affected checks, and submit a new receipt with their actual results.`);
+      const wake = `${prefix}${card.revision}:${digest}`;
+      await hooks.continuation.resume(threadId, environmentId, card.stage, wake, same, false,
+        `${change} after your receipt for step ${JSON.stringify(step.id)}, so that receipt is stale. Read fresh treelanes_get_context, check what changed against your step, rerun the affected checks, and submit a new receipt with their actual results.`)
+        .catch(error => { if (!/\b404\b/.test(String(error))) throw error; });
+      // The board never sends twice for one change, so a send with an unknown result needs a person.
+      const sent = hooks.continuation.read(wake);
+      if (sent?.status === "uncertain" && same()) problem(`${change} after this step's receipt. The message to its worker has an unknown result, so ask it to check the change: ${sent.error}`);
     }
     return fresh ? { digest, summary: reports.map(report => `${report.step.title}: ${report.evidence.summary}`).join("\n") } : null;
   }

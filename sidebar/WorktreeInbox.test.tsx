@@ -60,7 +60,7 @@ afterEach(cleanup);
 it("settles all threads from the main menu and only one from a child menu", async () => {
   const view = mount("b");
   for (const [id, label, input] of [
-    ["b", "Settle all threads", { threadId: "b", includeWorktree: true }],
+    ["b", "Settle all threads in this worktree", { threadId: "b", includeWorktree: true }],
     ["b-child", "Settle thread", { threadId: "b-child" }],
   ] as const) {
     fireEvent.pointerDown(await screen.findByRole("button", { name: `Actions for ${id}` }),
@@ -504,6 +504,31 @@ it("keeps a Child Row's menu button shown while its menu is open", async () => {
   );
 });
 
+const nest = (over: object = {}) => renderSlot(slot, { ...props, activeThreadId: null, ...over }, {
+  sidebarThreads: { status: "ready", projects: [project("project", "Project")], threads: [
+    fixture("lead", "one"), fixture("side", "two", { parentThreadId: "lead", title: "Checkout bug" }), fixture("third", "three", { parentThreadId: "lead" })] },
+  rpc: {
+    listGroups: () => ({ mains: [], preferred: [], order: [] }), listOrder: () => ({ rows: [] }), listLifecycle: () => ({ rows: [] }),
+    saveMain: () => ({ ok: true }), saveGroupOrder: () => ({ ok: true }),
+  },
+});
+
+it("shows the row that a search found inside a folded branch", async () => {
+  nest({ searchQuery: "checkout" });
+  expect(await screen.findByRole("link", { name: "Checkout bug" })).toBeDefined();
+});
+
+it("changes the order of worktrees below one thread", async () => {
+  const view = nest({ activeThreadId: "lead" });
+  const names = () => screen.getAllByRole("link").map((link) => link.getAttribute("aria-label")).filter((name) => ["Checkout bug", "third"].includes(name!));
+  await screen.findByRole("link", { name: "third" });
+  const [first, second] = names();
+  fireEvent.pointerDown(screen.getByRole("button", { name: `Actions for ${second}` }), { button: 0, ctrlKey: false });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Move up" }));
+  const id = (name: string | null | undefined) => JSON.stringify(["project", name === "third" ? "three" : "two"]);
+  await waitFor(() => expect(view.rpcCalls).toContainEqual({ method: "saveGroupOrder", input: { groupIds: [id(second), id(first)] } }));
+});
+
 it("folds a team below its lead, opens it on selection, and nests a worktree that a thread started", async () => {
   const team = [
     fixture("main", "one"),
@@ -543,6 +568,6 @@ it("folds a team below its lead, opens it on selection, and nests a worktree tha
   await waitFor(() => expect(shown()).toEqual(["main", "lead", "side", "side-child"]));
   // A nested worktree still settles as one worktree.
   fireEvent.pointerDown(screen.getByRole("button", { name: "Actions for side" }), { button: 0, ctrlKey: false });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Settle all threads" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Settle all threads in this worktree" }));
   await waitFor(() => expect(view.rpcCalls).toContainEqual({ method: "settle", input: { threadId: "side", includeWorktree: true } }));
 });

@@ -26,25 +26,30 @@ async function card(steps: Step[] = reviews(), options: { refuse?: string; lose?
   const sends: Array<{ threadId: string; text: string }> = [];
   const retries: string[] = [];
   const turns = new Map<string, number>();
-  const faults = { refuse: options.refuse, lose: options.lose };
+  const faults: { refuse?: string; lose?: string; sendFails?: boolean; models: string[]; onSpawnPrepare?: () => Promise<unknown> } = { refuse: options.refuse, lose: options.lose, models: ["small", "large"] };
   const names = (title: string, stepId: string | undefined) => Boolean(stepId && title.endsWith(`:${stepId}]`));
   const { bb, harness } = createFakePluginHost({
     pluginId: "treelanes", agentSkillIds: shippedSkills, settings: { startInDesign: false, useInitiatingThread: false },
     sdk: {
       providers: { list: async () => [], models: async () => ({ modelLoadError: null, permissionCeiling: "auto", selectedOnlyModels: [],
         providers: ["codex", "claude-code"].map(id => ({ id, available: true } as ProviderInfo)),
-        models: ["small", "large"].map(model => ({ id: model, model, displayName: model, description: "", isDefault: false, defaultReasoningEffort: "low" as const,
+        models: faults.models.map(model => ({ id: model, model, displayName: model, description: "", isDefault: false, defaultReasoningEffort: "low" as const,
           supportedReasoningEfforts: [{ reasoningEffort: "low" as const, description: "" }] })) }) },
       skills: { list: async () => ({ skills: [] }) },
       threads: {
-        get: async ({ threadId }) => threads.find(thread => thread.id === threadId)!,
+        get: async ({ threadId }) => {
+          const found = threads.find(thread => thread.id === threadId);
+          if (!found) throw new Error("HTTP 404: Thread not found");
+          return found;
+        },
         list: async ({ archived } = {}) => archived ? [] : threads,
         interactions: { list: async () => [] }, queuedMessages: { list: async () => [] },
         events: { list: async ({ threadId, types }) => (types?.length === 1 ? [{ id: `ask-${threadId}`, type: "client/turn/requested", createdAt: Date.now(), data: { requestId: `ask-${threadId}` } }]
           : [{ id: `${threadId}-${turns.get(threadId) ?? 0}`, type: "turn/completed", createdAt: Date.now() + 1, data: { status: "completed" } }]) as ThreadEventRow[] },
-        defaultExecutionOptions: async () => ({ model: "small", reasoningLevel: "low", permissionMode: "auto", source: "client/turn/start" }),
+        defaultExecutionOptions: async () => { await faults.onSpawnPrepare?.(); return { model: "small", reasoningLevel: "low", permissionMode: "auto", source: "client/turn/start" }; },
         retry: async ({ threadId }) => { retries.push(threadId); threads.find(thread => thread.id === threadId)!.status = "active"; return { ok: true, delivery: "sent", attempt: 2, turnRequestId: "again" }; },
         send: async request => {
+          if (faults.sendFails) { faults.sendFails = false; throw new Error("503 host busy"); }
           sends.push({ threadId: request.threadId, text: request.input!.map(part => part.type === "text" ? part.text : "").join("") });
           threads.find(thread => thread.id === request.threadId)!.status = "active";
           return { ok: true };
@@ -264,6 +269,65 @@ describe("a Parallel Group", () => {
     await t.reconcile();
     expect(t.retries).toEqual([failed]);
     expect(t.spawns).toHaveLength(3);
+  });
+
+  it("repairs two workers that report the same next action", async () => {
+    const t = await card();
+    const [owner, hunt] = [t.owner(), t.member("hunt")];
+    const failing = (name: string) => ({ checks: [{ name, status: "failed", evidence: "Regression red" }], nextAction: "Fix the failing regression test" });
+    await t.report(owner, failing("review check"));
+    await t.report(hunt, failing("hunt check"));
+    await t.idle(owner);
+    await t.idle(hunt);
+    await t.reconcile();
+    expect([t.sentTo(owner).length, t.sentTo(hunt).length]).toEqual([1, 1]);
+  });
+
+  it("moves on when the thread of a finished worker was deleted", async () => {
+    const t = await card();
+    const [owner, hunt] = [t.owner(), t.member("hunt")];
+    await t.report(hunt);
+    await t.idle(hunt);
+    t.threads.splice(t.threads.findIndex(thread => thread.id === hunt), 1);
+    await t.report(owner);
+    await t.idle(owner);
+    expect(t.stage()).toBe("simplify");
+  });
+
+  it("shows a wake message with an unknown result in health and never sends it twice", async () => {
+    const t = await card();
+    const [owner, hunt] = [t.owner(), t.member("hunt")];
+    await t.report(owner);
+    await t.idle(owner);
+    t.edit("changed");
+    await t.report(hunt);
+    t.faults.sendFails = true;
+    await t.idle(hunt);
+    for (let pass = 0; pass < 3; pass++) await t.reconcile();
+    expect(t.sentTo(owner)).toEqual([]);
+    expect(JSON.stringify(await t.health())).toMatch(/unknown result.*503 host busy/);
+  });
+
+  it("does not start a step that the owner removes while its start is prepared", async () => {
+    const t = await card();
+    const owner = t.owner();
+    const { task } = await t.tool(owner, "get_context");
+    const added = structuredClone(task);
+    added.setup.steps.splice(2, 0, step("security", "quality", { parallel: "reviews", execution: { ...large, model: "missing" } }));
+    // The step cannot start yet, so the owner may still take it out.
+    t.faults.refuse = "security";
+    t.faults.models.push("missing");
+    await t.tool(owner, "set_task", added);
+    t.faults.models.pop();
+    await t.reconcile();
+    expect(t.spawns.some(spawn => spawn.title.includes("security"))).toBe(false);
+    t.faults.refuse = undefined;
+    t.faults.models.push("missing");
+    let once = true;
+    t.faults.onSpawnPrepare = async () => { if (once) { once = false; t.db().prepare("UPDATE worktree_task_contexts SET revision = revision + 1").run(); } };
+    await t.cli("reconcile", "project");
+    expect(once).toBe(false);
+    expect(t.spawns.some(spawn => spawn.title.includes("security"))).toBe(false);
   });
 
   it("starts and wakes nobody while the card is paused", async () => {

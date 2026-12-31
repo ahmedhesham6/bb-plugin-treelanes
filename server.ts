@@ -716,7 +716,7 @@ export default async function plugin(bb: BbPluginApi) {
       threadId: sourceThread.id,
     });
     const state = readWorktreeState.get(environmentId) as WorktreeStateRow | undefined;
-    const savedRevision = taskFor(environmentId).revision;
+    const savedRevision = member?.taskRevision ?? taskFor(environmentId).revision;
     const savedTask = taskFor(environmentId).task;
     const step = member?.step ?? activeSetupStep(savedTask?.setup, state?.active_step_id);
     let selected: Awaited<ReturnType<typeof resolveStepExecution>> | null = null;
@@ -1243,7 +1243,8 @@ export default async function plugin(bb: BbPluginApi) {
       requireStepChoices(task, task.setup.steps.filter((step, index) => index >= active && !fixedSteps.has(step.id)), taskMap.read());
     }
     validateSetupRevision(current.task?.setup, task.setup, state.active_step_id, state.stage, activeFixed, startedParallel);
-    const correctedSelection = launch && ["failed", "blocked"].includes(launch.status) && !prepared?.execution_json &&
+    // Workers of a started Parallel Group hold this stage version, so it stays.
+    const correctedSelection = !startedParallel.size && launch && ["failed", "blocked"].includes(launch.status) && !prepared?.execution_json &&
       JSON.stringify(activeSetupStep(current.task?.setup, state.active_step_id)?.execution) !== JSON.stringify(activeSetupStep(task.setup, state.active_step_id)?.execution);
     for (const step of task.setup?.steps ?? []) {
       if (requiredStageChecks(step.stage, task, step.id).length > 128) throw new Error("A step can require at most 128 distinct checks.");
@@ -1522,7 +1523,7 @@ export default async function plugin(bb: BbPluginApi) {
     const repairRequested = Boolean(!waitingForUser && evidence.nextAction && ["tdd", "quality", "simplify"].includes(evidence.stage) && evidence.decisionsResolved);
     if (problem) {
       db.transaction(() => {
-        if (repairRequested) tddRepair.record(context.environmentId, threadId, evidence);
+        if (repairRequested) tddRepair.record(context.environmentId, threadId, evidence, member?.step.id ?? null);
         if (member) return parallel.record(context.environmentId, member.step.id, threadId, evidence, problem.slice(0, 4096));
         db.prepare(`INSERT INTO worktree_blocked_attempts VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(environment_id) DO UPDATE SET stage_updated_at = excluded.stage_updated_at,
@@ -1534,7 +1535,7 @@ export default async function plugin(bb: BbPluginApi) {
       })();
       bb.realtime.publish("board-changed", { environmentId: context.environmentId, stage: context.stage });
       if (repairRequested) return { recorded: false, action: "repair", stage: context.stage,
-        repairStatus: tddRepair.read(context.environmentId, evidence)!.status,
+        repairStatus: tddRepair.read(context.environmentId, evidence, member?.step.id ?? null)!.status,
         instruction: "Failure evidence saved. Continue the concrete repair in this thread. A pending repair continues once after a normal yield. An already sent, cancelled, or uncertain repair is not sent again. Keep the failure evidence; submit fresh passing checks before any completion marker." };
       throw new Error(`${problem.slice(0, 4096)} Blocker saved. Do not repeat unchanged checks or emit a completion marker. ${waitingForUser ? "Stop and wait for the user." : ["tdd", "quality", "simplify"].includes(context.stage) && evidence.decisionsResolved
         ? "Diagnose and fix this in the same thread. If you yield with a concrete in-scope repair left, resubmit the failed evidence with nextAction to continue that repair automatically. External dependencies with no local repair remain visible."
@@ -1725,7 +1726,7 @@ export default async function plugin(bb: BbPluginApi) {
         if (blocker) {
           if (blocker.waitingForUser) continue;
           if (config.autoAdvanceImplementation && ["tdd", "quality", "simplify"].includes(state.stage) && blocker.evidence.nextAction && blocker.evidence.decisionsResolved) {
-            await tddRepair.continueRepair(card.environmentId, blocker.evidence, () => {
+            await tddRepair.continueRepair(card.environmentId, blocker.evidence, null, () => {
               const current = blockedAttempt(card.environmentId);
               return !paused(card.environmentId) && !setupAutomation.pending(card.environmentId) &&
                 current?.recordedAt === blocker.recordedAt && JSON.stringify(current.evidence) === JSON.stringify(blocker.evidence) &&
@@ -1834,7 +1835,7 @@ export default async function plugin(bb: BbPluginApi) {
       const launch = readStageThreadLaunch.get(card.environmentId, card.stage, card.stageUpdatedAt) as StageThreadLaunchRow | undefined;
       const blockers = cardBlockers(card.environmentId);
       if (blockers.length) return blockers.map(blocker => {
-        const repair = !blocker.waitingForUser ? tddRepair.describe(card.environmentId, blocker.evidence, card.status === "active", paused(card.environmentId), card.hasPendingInteraction) : null;
+        const repair = !blocker.waitingForUser ? tddRepair.describe(card.environmentId, blocker.evidence, blocker.stepId, card.status === "active", paused(card.environmentId), card.hasPendingInteraction) : null;
         return { environmentId: card.environmentId, projectId: card.projectId, stage: card.stage,
           stageUpdatedAt: card.stageUpdatedAt, status: repair?.status ?? "checks-blocked", attempts: launch?.attempt_count ?? 0,
           error: repair?.message ?? blocker.reason, waitingForInput: blocker.waitingForUser || !blocker.evidence.decisionsResolved || card.hasPendingInteraction,
@@ -1989,7 +1990,7 @@ export default async function plugin(bb: BbPluginApi) {
           saved?.updated_at ?? 0,
         ) as StageThreadLaunchRow | undefined;
         const blocker = cardBlockers(environmentId)[0];
-        const repair = blocker && !blocker.waitingForUser ? tddRepair.describe(environmentId, blocker.evidence, rows.some(hasLiveWork), paused(environmentId), rows.some(thread => thread.hasPendingInteraction)) : null;
+        const repair = blocker && !blocker.waitingForUser ? tddRepair.describe(environmentId, blocker.evidence, blocker.stepId, rows.some(hasLiveWork), paused(environmentId), rows.some(thread => thread.hasPendingInteraction)) : null;
         const savedTask = taskFor(environmentId);
         const completeLocally = !["pr", "done"].includes(stage) && savedTask.task?.setup?.steps.at(-1)?.stage !== "pr" &&
           !rows.some(thread => hasLiveWork(thread) || thread.hasPendingInteraction) &&

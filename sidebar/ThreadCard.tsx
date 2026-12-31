@@ -115,7 +115,7 @@ export function ThreadCard(props: ThreadCardProps) {
     onMakeMain,
     onMove,
     onSettle: (group ? group.canSettle : park) ? onSettle : undefined,
-    settleLabel: group?.settlesAll ? "Settle all threads" : "Settle thread",
+    settleLabel: group?.settlesAll ? "Settle all threads in this worktree" : "Settle thread",
     onSnooze: park ? () => onSnooze(tomorrow.snoozedUntil) : undefined,
     onRestore: shelf !== "active" ? onRestore : undefined,
     restoreLabel: shelf === "snoozed" ? "Wake thread now" : "Restore thread",

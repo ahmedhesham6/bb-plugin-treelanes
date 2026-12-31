@@ -131,15 +131,17 @@ export function ThreadInbox({
       previousSelection.current = activeThreadId;
     }
   }, [activeThreadId, active, scope]);
+  const query = searchQuery.trim().toLowerCase();
+  const matches = (thread: PluginSidebarThread) =>
+    threadDisplayTitle(thread).toLowerCase().includes(query);
+  /** A search opens each branch and shelf above a row it found. */
+  const found = (nodes: readonly ThreadNode[]) =>
+    query !== "" &&
+    nodes.flatMap(subtree).some((node) => matches(node.thread));
   const visible = trees.filter(
     (tree) =>
       (scope === "all" || tree.thread.projectId === scope) &&
-      (!searchQuery.trim() ||
-        [tree.thread, ...tree.threads].some((t) =>
-          threadDisplayTitle(t)
-            .toLowerCase()
-            .includes(searchQuery.toLowerCase()),
-        )),
+      (!query || [tree.thread, ...tree.threads].some(matches)),
   );
   const projectNames = new Map(projects.map((p) => [p.id, p.name]));
   const toggle = (key: string) =>
@@ -151,8 +153,11 @@ export function ThreadInbox({
     for (const child of node.children) parents.set(child.thread.id, node);
   }
   const treeOf = new Map(trees.map((tree) => [tree.thread.id, tree]));
+  /** The row stands for its group, so its place is the group's place. */
+  const leadsGroup = (node: ThreadNode) =>
+    node.group.main.id === node.thread.id;
   const rowKey = (node: ThreadNode) =>
-    treeOf.has(node.thread.id) ? node.group.id : node.thread.id;
+    leadsGroup(node) ? node.group.id : node.thread.id;
   /** The rows that a row can change places with. */
   const peers = (node: ThreadNode) => {
     const tree = treeOf.get(node.thread.id);
@@ -171,7 +176,7 @@ export function ThreadInbox({
       .get(node.thread.id)!
       .children.filter(
         (other) =>
-          other.group === node.group &&
+          leadsGroup(other) === leadsGroup(node) &&
           other.thread.isPinned === node.thread.isPinned,
       )
       .map(rowKey);
@@ -179,10 +184,9 @@ export function ThreadInbox({
   const move = (node: ThreadNode, target: string, after: boolean) => {
     const next = moveRelative(peers(node), rowKey(node), target, after);
     if (!next) return;
-    if (treeOf.has(node.thread.id)) void saved.saveOrder(next);
+    if (leadsGroup(node)) void saved.saveOrder(next);
     else order.save(next);
-    const beside =
-      trees.find((tree) => tree.group.id === target) ?? nodes.get(target)!;
+    const beside = [...nodes.values()].find((other) => rowKey(other) === target)!;
     setAnnouncement(
       `${threadDisplayTitle(node.thread)} moved ${after ? "after" : "before"} ${threadDisplayTitle(beside.thread)}.`,
     );
@@ -196,8 +200,9 @@ export function ThreadInbox({
     const ownsWorktree = group.worktree && group.main.id === thread.id;
     const open =
       depth === 0
-        ? expanded === group.id
-        : (openBranches[thread.id] ?? holdsSelection(node));
+        ? expanded === group.id || found(node.children)
+        : found(node.children) ||
+          (openBranches[thread.id] ?? holdsSelection(node));
     const below = subtree(node).slice(1);
     return (
       <ThreadCard
@@ -321,8 +326,9 @@ export function ThreadInbox({
   const treeRows = (node: ThreadNode, tree: ThreadTree, depth = 0) => {
     const open =
       depth === 0
-        ? expanded === node.group.id
-        : (openBranches[node.thread.id] ?? holdsSelection(node));
+        ? expanded === node.group.id || found(node.children)
+        : found(node.children) ||
+          (openBranches[node.thread.id] ?? holdsSelection(node));
     const onShelf = (shelf: ThreadShelf) =>
       node.children.filter((child) => nodeShelf(child) === shelf);
     return (
@@ -334,6 +340,7 @@ export function ThreadInbox({
             {(["snoozed", "settled"] as const).map((shelf) => {
               const parked = onShelf(shelf);
               const key = node.thread.id + shelf;
+              const shelfOpen = !!openShelves[key] || found(parked);
               return (
                 parked.length > 0 && (
                   <li
@@ -344,10 +351,10 @@ export function ThreadInbox({
                     <ShelfButton
                       label={shelf === "snoozed" ? "Snoozed" : "Settled"}
                       count={parked.length}
-                      open={!!openShelves[key]}
+                      open={shelfOpen}
                       toggle={() => toggle(key)}
                     />
-                    {openShelves[key] && (
+                    {shelfOpen && (
                       <ul style={{ marginLeft: `-${rowIndent(depth + 1)}` }}>
                         {parked.map((child) => treeRows(child, tree, depth + 1))}
                       </ul>
