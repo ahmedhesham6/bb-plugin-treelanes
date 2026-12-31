@@ -23,7 +23,9 @@ New members share the card's worktree, so agree who edits which files. More memb
 
 `treelanes_message` takes `to` (member names, a group, `lead`, `user` or `all`) and `text`. It wakes each reader, also an idle one. A busy reader gets it in its running turn. Write what the reader needs to act, and skip thanks and receipts of messages. `user` shows in the card's Team tab.
 
-`waitingFor` in the result names readers who get it later: the card is paused, the user stopped that thread, or it has not started yet. Do not send it again.
+`waitingFor` in the result names readers who get it later: the card is paused, the user stopped that thread, it has not started yet, or a send failed. Do not send it again; the board tells you if it cannot arrive.
+
+If your thread is in more than one team, add `environmentId` of the team you mean to `treelanes_message` and `treelanes_team_task`. The first line of a message from another worktree's team names it.
 
 ## Shared tasks
 
