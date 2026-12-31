@@ -15,7 +15,7 @@ type ListedThread = { id: string; archivedAt?: number | null; deletedAt?: number
 
 /** The step a card works on now. A team belongs to one of these and ends with it. */
 export type TeamStep = { environmentId: string; stage: string; stageUpdatedAt: number; title: string;
-  ownerThreadId: string | null; paused: boolean; planned: (Omit<NewMember, "threadId"> & { defaults: SetupStep["execution"] })[] };
+  /** The ID of the lead's step in a Parallel Group: another name for the lead. */ leadStepId?: string; ownerThreadId: string | null; paused: boolean; planned: (Omit<NewMember, "threadId"> & { defaults: SetupStep["execution"] })[] };
 type Execution = Omit<ResolvedStepExecution, "reason">;
 type TeamRow = { id: number; environment_id: string; project_id: string; stage_updated_at: number; stage: string; title: string; planned_at: number | null };
 type MemberRow = { id: number; team_id: number; name: string; responsibility: string; groups_json: string; thread_id: string | null;
@@ -416,9 +416,15 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     })();
   }
 
-  async function send(environmentId: string, from: string, message: NewMessage) {
+  /** In a Parallel Group each worker goes by its step ID. The Stage Owner's step ID means the lead. */
+  function realName(environmentId: string, members: MemberRow[], name: string) {
+    return name === hooks.step(environmentId)?.leadStepId && !members.some(member => member.name === name) ? LEAD : name;
+  }
+
+  async function send(environmentId: string, from: string, input: NewMessage) {
     const team = await ensureTeam(environmentId);
     const members = membersOf(team);
+    const message = { ...input, to: input.to.map(name => realName(environmentId, members, name)) };
     const recipients = new Set<string>();
     for (const name of message.to) {
       const group = members.filter(member => groupsOf(member).includes(name));
@@ -525,8 +531,10 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
 
   async function changeTask(environmentId: string, by: string, change: TeamTaskAction) {
     const team = await ensureTeam(environmentId);
-    const names = [LEAD, USER, ...membersOf(team).map(member => member.name)];
-    const assignee = change.action === "create" ? change.for : change.action === "give" ? change.to : undefined;
+    const members = membersOf(team);
+    const names = [LEAD, USER, ...members.map(member => member.name)];
+    const named = change.action === "create" ? change.for : change.action === "give" ? change.to : undefined;
+    const assignee = named && realName(environmentId, members, named);
     if (assignee && !names.includes(assignee)) throw new Error(`Nobody has the name ${assignee}. Members: ${names.join(", ")}.`);
     const result = db.transaction(() => {
       const before = taskViews(readTasks(team));
@@ -536,7 +544,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
         const missing = change.needs?.find(need => !before.some(task => task.id === need));
         if (missing) throw new Error(`This team has no task #${missing}.`);
         id = Number(db.prepare("INSERT INTO team_tasks(team_id, title, detail, assignee, needs_json, created_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-          .run(team.id, change.title, change.detail ?? null, change.for ?? null, JSON.stringify([...new Set(change.needs ?? [])]), by, now).lastInsertRowid);
+          .run(team.id, change.title, change.detail ?? null, assignee ?? null, JSON.stringify([...new Set(change.needs ?? [])]), by, now).lastInsertRowid);
       } else {
         id = change.id;
         const task = before.find(task => task.id === id);
@@ -548,7 +556,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
         }
         if (change.action === "done" || change.action === "cancel") db.prepare("UPDATE team_tasks SET status = ?, result = ?, updated_at = ? WHERE id = ?")
           .run(change.action === "done" ? "done" : "cancelled", change.result ?? null, now, id);
-        else db.prepare("UPDATE team_tasks SET assignee = ?, updated_at = ? WHERE id = ?").run(change.action === "claim" ? by : change.action === "give" ? change.to : null, now, id);
+        else db.prepare("UPDATE team_tasks SET assignee = ?, updated_at = ? WHERE id = ?").run(change.action === "claim" ? by : change.action === "give" ? assignee : null, now, id);
       }
       const after = taskViews(readTasks(team));
       const task = after.find(task => task.id === id)!;

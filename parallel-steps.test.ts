@@ -146,6 +146,10 @@ describe("a Parallel Group", () => {
     await t.tool(hunt, "message", { to: ["lead"], text: "I edit file.ts now." });
     expect(t.sentTo(owner).slice(before).join()).toContain("I edit file.ts now.");
     expect(t.sentTo(hunt)).toEqual([]);
+    // The Stage Owner also answers to its own step ID.
+    await t.tool(hunt, "message", { to: ["review"], text: "Look at line 3." });
+    expect(t.sentTo(owner).join()).toContain("Look at line 3.");
+    expect(await t.tool(hunt, "team_task", { change: { action: "create", title: "Check line 3", for: "review" } })).toMatchObject({ task: { assignee: "lead" } });
     await expect(t.rpc("removeTeamMember", { environmentId: "env", name: "hunt" })).rejects.toThrow(/own Setup Step/);
   });
 
