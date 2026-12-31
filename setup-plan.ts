@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { checkNameSchema } from "./delivery-plan";
 import { stepExecutionSchema } from "./step-execution";
+import { stepTeamSchema } from "./team-contract";
 
 const stepIdSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 
@@ -11,6 +12,7 @@ export const setupStepSchema = z.object({
   instructions: z.string().trim().min(1).max(4096),
   checks: z.array(checkNameSchema).max(64),
   execution: stepExecutionSchema,
+  team: stepTeamSchema.optional(),
 }).strict();
 
 export const setupPlanSchema = z.object({

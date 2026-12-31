@@ -21,6 +21,7 @@ import { buildStagePrompt, DEFAULT_STAGE_PROMPTS } from "./stage-prompts";
 import { setupProposalSchema } from "./setup-request";
 import { sidebar, sidebarMigrations } from "./sidebar/server";
 import { importMigration, importOldData } from "./import-data";
+import { cardTeamSchema, teamRpc } from "./team-contract";
 import { choicesSchema, type Choices, liveCatalog, requireStepChoices, requireTemplateStepChoices, stepChoices, taskMapLayout, taskMapMigration, taskMapStore } from "./task-map";
 import {
   DEFAULT_STAGE,
@@ -72,6 +73,7 @@ const cardSchema = z.object({
     .object({ stage: stageSchema, label: z.string() })
     .nullable(),
   threads: z.array(workThreadSchema),
+  team: cardTeamSchema,
 });
 
 const boardOutputSchema = z.object({
@@ -147,6 +149,7 @@ export const rpcContract = defineRpcContract({
   },
   getTaskMap: { input: noInput, output: z.custom<TaskMapResult>() },
   saveTaskMap: { input: z.object({ choices: choicesSchema }).strict(), output: z.custom<TaskMapResult>() },
+  ...teamRpc,
 });
 
 export type TaskMapResult = ReturnType<typeof taskMapLayout> & { choices: Choices } & Awaited<ReturnType<typeof liveCatalog>>;
@@ -1848,6 +1851,7 @@ export default async function plugin(bb: BbPluginApi) {
             launch?.status === "pending" && !blocker
               ? { stage, label: stage === "pr" ? "Start PR thread" : `Start ${stageLabel(stage)} thread` }
               : null,
+          team: null,
           threads: rows.map((thread) => ({
             id: thread.id,
             title: displayTitle(thread),
@@ -1865,6 +1869,12 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   bb.rpc.register(rpcContract, {
+    getTeam: async () => { throw new Error("Not ready."); },
+    sendTeamMessage: async () => { throw new Error("Not ready."); },
+    addTeamMembers: async () => { throw new Error("Not ready."); },
+    removeTeamMember: async () => { throw new Error("Not ready."); },
+    changeTeamTask: async () => { throw new Error("Not ready."); },
+    removeLesson: async () => { throw new Error("Not ready."); },
     getBoard: ({ projectId }) => getBoard(projectId),
     moveCard: ({ environmentId, stage, note }) =>
       moveWorktree(environmentId, stage, note, "panel"),
