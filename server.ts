@@ -515,7 +515,11 @@ export default async function plugin(bb: BbPluginApi) {
       return { environmentId, stage: state.stage, stageUpdatedAt: state.updated_at, title: step?.title ?? stageLabel(state.stage as StageId),
         ownerThreadId: state.owner_thread_id ?? null, paused: paused(environmentId), planned: step?.team ?? [] };
     },
-    environmentFor: async threadId => (await currentContext(threadId, false)).environmentId,
+    environmentFor: async threadId => {
+      const { environmentId } = await worktreeForThread(threadId);
+      if (readWorktreeState.get(environmentId)) await currentContext(threadId, false);
+      return environmentId;
+    },
     orchestrator: environmentId => setupAutomation.orchestrator(environmentId),
     leadExecution(environmentId) {
       const state = readWorktreeState.get(environmentId) as WorktreeStateRow | undefined;
@@ -860,6 +864,7 @@ export default async function plugin(bb: BbPluginApi) {
       if (liveWorker) throw new Error("A stage worker is still running. Stop it before changing its stage.");
     }
     const mergedPr = stage === "done" ? await requireMergedPullRequest(environmentId, pullRequest) : null;
+    if (mergedPr && (await teams.working(environmentId)).length) throw new Error("The team is still working. Wait before moving the card to Done.");
     const setup = taskFor(environmentId).task?.setup;
     if (setup && old && stage !== old.stage && stage !== "done" && !nextStepId) {
       if (old.stage === "design" && setup.steps[0]!.stage === stage) nextStepId = setup.steps[0]!.id;
@@ -1332,6 +1337,7 @@ export default async function plugin(bb: BbPluginApi) {
         throw new Error(`Thread ${thread.id} (${thread.title ?? "Untitled thread"}) has live work or pending input. If it only watches the pull request, stop it with \`bb thread stop ${thread.id}\`: the user's request for changed work covers that, and the new plan ends with a new watch. Then reopen. If it edits files or waits for the user, reopen after it settles.`);
       }
     }
+    if ((await teams.working(env)).length) throw new Error("The team is still working. Wait before reopening.");
     assertCurrent();
     const task = taskContextSchema.parse({ ...context.task, setup: undefined, deliveryStages: undefined });
     const revision = context.taskRevision + 1;

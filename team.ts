@@ -227,7 +227,9 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     const now = current(environmentId);
     if (!now?.step.ownerThreadId || !now.step.planned.length || now.team?.planned_at || now.step.paused) return;
     const team = await ensureTeam(environmentId);
-    const members = await Promise.all(now.step.planned.map(async member => {
+    // A revised plan can add members. Do not start a member again after it left.
+    const known = new Set((db.prepare("SELECT name FROM team_members WHERE team_id = ?").all(team.id) as { name: string }[]).map(row => row.name));
+    const members = await Promise.all(now.step.planned.filter(member => !known.has(member.name)).map(async member => {
       try { return { member, execution: await resolveExecution(environmentId, team.project_id, member), error: null }; }
       catch (error) { return { member, execution: null, error: errorText(error) }; }
     }));
@@ -665,7 +667,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   }
 
   /** Plan Recovery and a corrected choice restart the same step. Its team goes on. */
-  const follow = (environmentId: string, from: number, to: number) => db.prepare("UPDATE OR IGNORE teams SET stage_updated_at = ? WHERE environment_id = ? AND stage_updated_at = ?").run(to, environmentId, from);
+  const follow = (environmentId: string, from: number, to: number) => db.prepare("UPDATE OR IGNORE teams SET stage_updated_at = ?, planned_at = NULL WHERE environment_id = ? AND stage_updated_at = ?").run(to, environmentId, from);
   const threadIds = (environmentId: string) => { const team = current(environmentId)?.team; return team ? membersOf(team).flatMap(member => member.thread_id ?? []) : []; };
 
   return { caller, memberCaller, addMembers, removeMember, changeGroups, send, changeTask, lessons, addLesson, removeLesson, working, cardTeam, view, agentView, context,

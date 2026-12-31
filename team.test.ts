@@ -12,7 +12,7 @@ const execution = { providerId: "codex", model: "small", reasoningLevel: "low", 
 const step = (id: string, stage: string, team?: unknown[]) => ({ id, title: `Step ${id}`, stage, instructions: "Do the work", checks: [`${id} check`], execution, ...(team ? { team } : {}) });
 
 /** A card in TDD whose first Setup Step has the given team. A spawned or messaged thread is active until idle() ends its turn. */
-async function teamCard(team: unknown[] | undefined, options: { start?: boolean } = {}) {
+async function teamCard(team: unknown[] | undefined, options: { start?: boolean; pr?: boolean } = {}) {
   const snapshot = makeWorkspaceSdk({ files: { "src/file.ts": { content: "new" } } });
   const root = { ...makeThreadResponse({ id: "root", projectId: "project", parentThreadId: null, status: "idle" }), environmentId: "env", environmentName: "test",
     environmentBranchName: "feat/test", environmentWorkspaceDisplayKind: "managed-worktree" as const };
@@ -52,7 +52,7 @@ async function teamCard(team: unknown[] | undefined, options: { start?: boolean 
         },
       },
       files: snapshot.sdk.files,
-      environments: { ...snapshot.sdk.environments, get: async () => ({ ...await snapshot.sdk.environments.get({ environmentId: "env" }), id: "env", projectId: "project" }) } as never,
+      environments: { ...snapshot.sdk.environments, get: async () => ({ ...await snapshot.sdk.environments.get({ environmentId: "env" }), id: "env", projectId: "project", branchName: "old" }) } as never,
       projects: { list: async () => [{ id: "project", name: "Project" }] } as never,
       plugins: { callRpc: async (args: { pluginId: string }) => args.pluginId === "bb--github-pr-status" ? { env: { outcome: "absent" } } : snapshot.sdk.plugins.callRpc(args as never) } as never,
     },
@@ -74,10 +74,10 @@ async function teamCard(team: unknown[] | undefined, options: { start?: boolean 
     return tool(threadId, "complete_stage", { stage: context.stage, stageUpdatedAt: context.stageUpdatedAt, taskRevision: context.taskRevision, workspaceDigest: context.workspaceDigest,
       checks: [{ name: check, status: "passed", evidence: "npm test: 3 passed" }, { name: "Regression", status: "passed", evidence: "npm test: 3 passed" }], decisionsResolved: true, openFindings: [], summary: "Built." });
   };
-  const task = { deliveryTarget: "local" as const, outcome: "Fix the bug", scope: ["src"], decisions: [], requiredChecks: ["Regression"], allowedActions: ["Edit"] };
+  const task = { deliveryTarget: options.pr ? "pr" : "local", outcome: "Fix the bug", scope: ["src"], decisions: [], requiredChecks: ["Regression"], allowedActions: ["Edit"] };
   await host.behavior.callAgentTool("treelanes_deliver", { stage: "tdd", task }, { threadId: "root", projectId: "project" });
   const planner = threads[1]!;
-  await tool(planner.id, "apply_setup", { setup: { summary: "Team flow", steps: [step("build", "tdd", team), step("quality", "quality")] } });
+  await tool(planner.id, "apply_setup", { setup: { summary: "Team flow", steps: [step("build", "tdd", team), options.pr ? step("watch", "pr") : step("quality", "quality")] } });
   if (options.start !== false) await idle(planner.id);
   const lead = () => threads.find(row => row.title?.startsWith("Workflow TDD ["))!;
   const reload = async () => {
@@ -419,5 +419,61 @@ describe("the end of a team step", () => {
     await t.reconcile();
     expect((await t.view()).members[1]?.status).toBe("failed");
     expect(t.sentTo(t.lead().id)).toEqual([expect.stringMatching(/coder.*archived/)]);
+  });
+});
+
+describe("changes to the Task Setup", () => {
+  it("starts new planned members on Plan Recovery and keeps the others once", async () => {
+    const t = await teamCard(pair);
+    await t.tool(t.lead().id, "team", { remove: "tester" });
+    await t.idle(t.thread("tester").id);
+    await t.idle(t.thread("coder").id);
+    await t.tool(t.lead().id, "recover", { reason: "Need help with the build" });
+    await t.idle(t.lead().id);
+    const plan = [...pair, { name: "helper", responsibility: "Help" }];
+    await t.tool(t.planner.id, "apply_setup", { setup: { summary: "Help", steps: [step("build", "tdd", plan), step("quality", "quality")] } });
+    await t.idle(t.planner.id);
+    expect((await t.view()).members.map(member => member.name)).toEqual(["lead", "coder", "helper"]);
+    expect(t.spawns.filter(row => row.title.startsWith("Team coder"))).toHaveLength(1);
+  });
+
+  async function watchWithGuest() {
+    const t = await teamCard(undefined, { pr: true });
+    await t.receipt(t.lead().id);
+    await t.idle(t.lead().id);
+    expect(t.stage()).toBe("pr");
+    const owner = t.threads.at(-1)!;
+    owner.status = "idle";
+    const guest = { ...t.threads[0]!, id: "guest", environmentId: "other" };
+    t.threads.push(guest);
+    await t.tool(owner.id, "team", { add: [{ name: "guest", responsibility: "Review", threadId: guest.id }] });
+    return { t, owner, guest };
+  }
+
+  it("waits for a guest before Reopen and leaves its team in history", async () => {
+    const { t, owner, guest } = await watchWithGuest();
+    const { taskRevision } = await t.tool(owner.id, "get_context");
+    const reopen = () => t.tool(t.planner.id, "reopen", { taskRevision, reason: "User requested changes" });
+    await expect(reopen()).rejects.toThrow(/team|guest/i);
+    await t.idle(guest.id);
+    await reopen();
+    expect(t.stage()).toBe("design");
+    expect((await t.view()).team).toBeNull();
+    await expect(t.tool(guest.id, "message", { to: ["lead"], text: "Late" })).rejects.toThrow(/ended/);
+  });
+
+  it("keeps a working team on PR Watch when a new delivery checks for a merge", async () => {
+    const { t, guest } = await watchWithGuest();
+    t.harness.sdk.stub("plugins.callRpc", async (args: { pluginId: string }) => args.pluginId === "bb--github-pr-status"
+      ? { env: { outcome: "available", pullRequest: { state: "merged", headRefName: "old", url: "https://example.com/pull/42" } } }
+      : t.snapshot.sdk.plugins.callRpc(args as never));
+    const deliver = () => t.tool("root", "deliver", { stage: "design", task: { outcome: "Next", scope: ["src"], decisions: [], requiredChecks: ["Regression"], allowedActions: ["Edit"] } });
+    await expect(deliver()).rejects.toThrow();
+    expect(t.stage()).toBe("pr");
+    await t.idle(guest.id);
+    expect(t.stage()).toBe("done");
+    await deliver();
+    expect(t.stage()).toBe("design");
+    expect((await t.view()).team).toBeNull();
   });
 });
