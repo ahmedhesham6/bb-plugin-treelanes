@@ -204,6 +204,16 @@ describe("team messages", () => {
     expect(t.sentTo(tester)[0]).toMatch(/Go on[\s\S]*You may go on/);
   });
 
+  it("wakes a member whose turn a host restart ended", async () => {
+    const t = await teamCard(pair);
+    const tester = t.thread("tester").id;
+    t.thread("tester").status = "idle";
+    t.harness.sdk.stub("threads.events.list", async () => [{ type: "turn/completed", data: { status: "interrupted" } },
+      { type: "system/thread/interrupted", data: { reason: "host-daemon-restarted" } }, { type: "client/turn/requested", data: { requestId: "r" } }] as never);
+    expect((await t.tool(t.thread("coder").id, "message", { to: ["tester"], text: "Go on" })).sentTo).toEqual(["tester"]);
+    expect(t.sentTo(tester)).toHaveLength(1);
+  });
+
   it("sends again after a failed send and a reload", async () => {
     const t = await teamCard(pair);
     const tester = t.thread("tester").id;

@@ -173,10 +173,11 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
 
   /** A plan whose members cannot run fails when it is saved, and not later when they start. */
   async function checkPlan(environmentId: string, projectId: string, steps: readonly SetupStep[]) {
-    for (const step of steps) await eachLimited(step.team ?? [], STARTS_AT_ONCE, async member => {
-      try { await resolveExecution(environmentId, projectId, member, step.execution); }
+    for (const step of steps) {
+      const executionFor = batchExecution(environmentId, projectId, step.execution);
+      for (const member of step.team ?? []) try { await executionFor(member); }
       catch (error) { throw new Error(`Step ${step.id}, team member ${member.name}: ${errorText(error)}`); }
-    });
+    }
   }
 
   function checkNames(team: TeamRow, added: readonly Pick<NewMember, "name" | "groups">[]) {
@@ -188,11 +189,11 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     if (both) throw new Error(`${both} is the name of a member and of a group. Choose another name.`);
   }
 
-  function batchExecution(environmentId: string, projectId: string) {
+  function batchExecution(environmentId: string, projectId: string, planned?: SetupStep["execution"]) {
     const cache = new Map<string, Promise<Execution>>();
-    return (member: NewMember) => {
+    return (member: Parameters<typeof resolveExecution>[2]) => {
       const key = JSON.stringify([member.providerId, member.model, member.reasoningLevel, member.skills]);
-      if (!cache.has(key)) cache.set(key, resolveExecution(environmentId, projectId, member));
+      if (!cache.has(key)) cache.set(key, resolveExecution(environmentId, projectId, member, planned));
       return cache.get(key)!;
     };
   }
@@ -410,9 +411,12 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   }
 
   async function stoppedByUser(threadId: string) {
-    const [last] = await bb.sdk.threads.events.list({ threadId, types: ["turn/completed", "system/thread/interrupted", "client/turn/requested"], order: "desc", limit: "1" });
-    return (last?.type === "system/thread/interrupted" && last.data.reason === "manual-stop") ||
-      (last?.type === "turn/completed" && last.data.status === "interrupted");
+    const events = await bb.sdk.threads.events.list({ threadId, types: ["turn/completed", "system/thread/interrupted", "client/turn/requested"], order: "desc", limit: "4" });
+    const next = events.findIndex(event => event.type === "client/turn/requested");
+    const ends = next < 0 ? events : events.slice(0, next);
+    // A host restart interrupts a turn too. The team goes on after that; only a stop by the user holds.
+    for (const event of ends) if (event.type === "system/thread/interrupted") return event.data.reason === "manual-stop";
+    return ends[0]?.type === "turn/completed" && ends[0].data.status === "interrupted";
   }
 
   async function deliverTo(team: TeamRow, recipient: string) {
