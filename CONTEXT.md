@@ -49,6 +49,22 @@ _Avoid_: GitHub Actions artifact
 
 **Setup Step**: One worker assignment with a stable ID, Worktree Stage, instructions, checks, and execution choices. Several Setup Steps can use the same Worktree Stage.
 
+**Team**: The Team Members of one Setup Step and its lead, who work at the same time, each with one responsibility, and write to each other directly. It ends with its step. Its talk stays readable.
+_Avoid_: swarm, crew
+
+**Lead**: The Stage Owner of a step that has a Team. It submits the Completion Receipt. Messages between members do not pass through it.
+
+**Team Member**: A thread in a Team, on any harness and model. The plan, the user, the lead or another member can start it or let an existing thread join, and it can leave while the step runs. An idle member costs nothing.
+
+**Shared Task**: One piece of a Team's work that a member creates, claims or gives to another. It can wait for other Shared Tasks. It is not a Saved Task.
+
+**Waiting for team**: The state of an idle lead while a member works. It is normal: the board sends no continuation and reports no fault.
+
+**Team tab**: The view on a Worktree Card where the user reads the talk of a Team, writes in it, and sees its members, Shared Tasks and Lessons.
+
+**Lesson**: A short fact that a worker saves for later workers in the same project. Fresh context shows the newest ones.
+_Avoid_: memory
+
 **Execution Choice**: The bb provider, model, supported reasoning effort, selected skill references, and reason for one Setup Step. The provider selects the harness. The board stores the resolved choice before dispatch.
 
 **Task Map**: The Settings section that lists each task kind's template steps, plus the orchestrator and automatic titles, with a harness, model, and effort for each. A saved choice binds setup planning and validation for steps that have not started. "Orchestrator chooses" leaves the choice open. Settings and health report a saved choice that the live catalog cannot run.

@@ -33,6 +33,9 @@ worktrees.
   results bound to the current task and the current files.
 - **Your model for each step.** The [task map](#settings) sets the harness,
   model, and effort for each step of each task kind.
+- **Teams on a step.** A step can have a team, from two agents to tens, on any
+  harness and model. The members write to each other directly and share tasks.
+  You read and join their talk in the card's [Team tab](#teams).
 - **A sidebar for worktrees.** Each worktree shows as one main thread, with its
   other threads below it.
 - **Recovery after failures.** The board saves each step, retries a failed turn
@@ -149,6 +152,26 @@ Select a listed thread to open that thread. The pane also has an action that
 opens the full thread. The board also has search, All, Active, and Attention
 views, a New work action, stage buttons in the thread pane, and a small-screen
 layout.
+
+## Teams
+
+A Setup Step can have a team. The step's worker is the lead; each other member
+is its own thread with one responsibility. The plan can name the members, and
+you, the lead or any member can add or remove them while the step runs.
+
+Open the Team tab on a Worktree Card to:
+
+- read the talk and write to one member, a group, or all. Your text reaches the
+  member's thread, also when it is idle.
+- see each member's state, and add or remove members.
+- see and give the shared tasks, and remove lessons that are wrong.
+
+An idle member costs nothing. A lead that waits for its members shows "Waiting
+for team", which is normal. The card moves after the lead's Completion Receipt,
+when no member works. Lessons stay with the project for later workers.
+
+Members share the card's worktree and its files. The rules are in
+[docs/delivery.md](docs/delivery.md#teams).
 
 ## Sidebar
 

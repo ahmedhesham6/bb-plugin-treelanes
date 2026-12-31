@@ -736,7 +736,7 @@ export default async function plugin(bb: BbPluginApi) {
       prompt: buildStagePrompt({
         stage: stage ?? stageSchema.parse(state?.stage ?? "tdd"), prompt, environmentId,
         stageUpdatedAt: stageUpdatedAt ?? state?.updated_at, taskRevision: savedRevision,
-        activeStepId: step?.id ?? null, previousThreadId: previous?.thread_id ?? sourceThread.id,
+        activeStepId: step?.id ?? null, previousThreadId: previous?.thread_id ?? sourceThread.id, team: step?.team?.map(member => member.name),
       }),
     });
   }

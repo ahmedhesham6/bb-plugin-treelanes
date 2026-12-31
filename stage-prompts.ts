@@ -21,9 +21,9 @@ const TDD_STEP_INSTRUCTION = "TDD: Reuse coverage; add tests for distinct behavi
 export function buildStagePrompt(input: {
   stage: StageId; prompt: string; environmentId: string;
   stageUpdatedAt?: number; taskRevision: number;
-  activeStepId?: string | null; previousThreadId: string;
+  activeStepId?: string | null; previousThreadId: string; team?: string[];
 }): string {
-  const { prompt, ...assignment } = input;
+  const { prompt, team, ...assignment } = input;
   const stagePrompt = (input.stage === "pr" ? prompt.replace(OLD_PR_STOP_INSTRUCTION, "") : prompt).trim();
   const skill = STAGE_SKILLS[input.stage];
   return [
@@ -33,6 +33,7 @@ export function buildStagePrompt(input: {
     ["tdd", "quality", "simplify"].includes(input.stage) ? IMPLEMENTATION_GUIDE : "",
     input.stage === "tdd" ? TDD_STEP_INSTRUCTION : "",
     input.stage === "pr" ? "Before PR actions, read /delivery's references/pr-watch.md. Write a new PR description with /show-me. Then continue /babysit-pr; publishing the description does not end PR Watch." : "",
+    team?.length ? `You lead a team on this step. The board starts ${team.length === 1 ? "this member" : `these ${team.length} members`} now: ${team.slice(0, 40).join(", ")}${team.length > 40 ? ", and more" : ""}. Read /delivery's references/team.md. Do not do their work.` : "",
     "Read treelanes_get_context. Follow the saved task and activeStep; load execution.selectedSkills and use the exact requiredChecks. Fresh context governs the work.",
     `Assignment: ${JSON.stringify(assignment)}`,
   ].filter(Boolean).join("\n");

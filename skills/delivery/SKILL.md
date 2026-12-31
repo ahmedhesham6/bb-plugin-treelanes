@@ -16,7 +16,8 @@ For coding delivery, read `/ponytail` as the implementation guide; default to fu
 - **New task or task change:** read [task requests](references/task-requests.md). New tasks use `treelanes_deliver` once and stay in Design. This thread is the orchestrator. Start automation after checked Design completion or an explicit user Start.
 - **Task orchestrator:** read [orchestration](references/orchestration.md) for setup assignments or child-blocker reviews. The board starts children and moves cards.
 - **Explicit manual setup:** read [manual setup](references/manual-setup.md). That path uses `start` for a prepared setup; an explicit user Start can also open the automatic Design Gate.
-- **Existing stage worker:** follow the steps below.
+- **Existing stage worker:** follow the steps below. With a `team` in fresh context, also read [team](references/team.md).
+- **Team Member who is not the lead** (`team.you` in fresh context): do your responsibility and read [team](references/team.md). The lead submits the receipt.
 
 ## Execute the assigned step
 
@@ -33,7 +34,7 @@ For coding delivery, read `/ponytail` as the implementation guide; default to fu
 | Simplify | `/simplify`: reduce needless code while keeping behavior. |
 | PR Watch | Read [PR Watch](references/pr-watch.md), then use `/babysit-pr`. Leave merge to the user. |
 
-Normal delivery is TDD → Quality → Simplify → PR Watch. Findings may justify adding, removing, or revising intermediate steps. Read [task requests](references/task-requests.md) before saving a change. Keep PR Watch last for `deliveryTarget: "pr"`; an explicit local-only task keeps its saved limit. Execute only the current step. An implementation worker never calls `start` or dispatches the next worker.
+Normal delivery is TDD → Quality → Simplify → PR Watch. Findings may justify adding, removing, or revising intermediate steps. Read [task requests](references/task-requests.md) before saving a change. Keep PR Watch last for `deliveryTarget: "pr"`; an explicit local-only task keeps its saved limit. Execute only the current step. An implementation worker never calls `start` or dispatches the next worker. When parts of the current step can go on at the same time, or a second view would help, the worker can start [team](references/team.md) members.
 
 ## Submit the stage result
 

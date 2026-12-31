@@ -86,6 +86,7 @@ type SetupStep = {
   stage: "tdd" | "quality" | "simplify" | "pr";   // a stage can repeat
   instructions: string;
   checks: string[];             // at least one, except PR Watch
+  team?: TeamMember[];          // members who work with this step's worker
   execution: {                  // the Execution Choice
     providerId: string;         // the harness
     model: string;              // from the live catalog of that harness
@@ -120,6 +121,33 @@ type SetupStep = {
 Checked Setup is an example, not an approval or a receipt for new files. A PR
 setup joins the list only after a verified matching merge, and Done needs the
 setup to finish.
+
+### Teams
+
+A step can have a `team` of up to 100 planned members, and members can join or
+leave while it runs. `team-contract.ts` holds the schemas and `team.ts` the
+rules. Workers learn their part from
+[references/team.md](../skills/delivery/references/team.md).
+
+- The step's worker is the lead and stays the only Stage Owner. The board starts
+  the planned members after the lead has started, in the same worktree. A member
+  takes each execution field it does not name from the lead.
+- A member's turns do not notify its parent thread. Members write to each other.
+- The board saves a message before it sends it. A reader gets all its waiting
+  messages as one input. A message waits while the card is paused, while the
+  reader's thread has not started, and after the user stopped that thread; a
+  message from the user goes to a stopped thread too. After five failed sends,
+  or when the thread is archived, the Team tab shows the message as failed.
+- A restart inside a send can deliver a message twice. Its number shows that.
+- A member start gets three attempts. The board first looks for a thread that a
+  lost response left. A failed turn of a member or of the lead gets the
+  Same-thread Retry, also while others work. The board tells the lead once when
+  a member cannot go on.
+- While a member starts, works or waits for the user, the card does not move and
+  an idle lead is not a fault. When no member works and no receipt exists, the
+  lead gets the usual bounded continuation.
+- Plan Recovery keeps the team of the active step. Every other step change ends
+  the team; its talk stays readable.
 
 ## Start a task
 
