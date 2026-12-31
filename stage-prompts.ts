@@ -21,7 +21,7 @@ const TDD_STEP_INSTRUCTION = "TDD: Reuse coverage; add tests for distinct behavi
 export function buildStagePrompt(input: {
   stage: StageId; prompt: string; environmentId: string;
   stageUpdatedAt?: number; taskRevision: number;
-  activeStepId?: string | null; previousThreadId: string; team?: string[];
+  activeStepId?: string | null; previousThreadId: string; team?: string[]; parallelStepIds?: string[];
 }): string {
   const { prompt, team, ...assignment } = input;
   const stagePrompt = (input.stage === "pr" ? prompt.replace(OLD_PR_STOP_INSTRUCTION, "") : prompt).trim();
@@ -35,6 +35,7 @@ export function buildStagePrompt(input: {
     input.stage === "pr" ? "Before PR actions, read /delivery's references/pr-watch.md. Write a new PR description with /show-me. Then continue /babysit-pr; publishing the description does not end PR Watch." : "",
     team?.length ? `You lead a team on this step. The board starts ${team.length === 1 ? "this member" : `these ${team.length} members`} now: ${team.slice(0, 40).join(", ")}${team.length > 40 ? ", and more" : ""}. Read /delivery's references/team.md. Do not do their work.` : "",
     "Read treelanes_get_context. Follow the saved task and activeStep; load execution.selectedSkills and use the exact requiredChecks. Fresh context governs the work.",
+    input.parallelStepIds?.length ? "Your step is in a Parallel Group: the parallelStepIds run now in this same worktree, each with its own worker. Fresh context lists them in parallelSteps. Agree with them who edits which files: treelanes_message to `all`, `lead` (the Stage Owner) or a step ID. Do your own step only and submit its own receipt after the files settle; a later file change makes it stale." : "",
     `Assignment: ${JSON.stringify(assignment)}`,
   ].filter(Boolean).join("\n");
 }

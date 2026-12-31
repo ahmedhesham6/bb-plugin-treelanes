@@ -114,7 +114,7 @@ export function kindTemplate(task: KindTask): TemplateStep[] {
  * or before the active step, change a completed step, or change a started
  * step's skills, so a plan saved under an older template keeps those as they are.
  */
-export function validateKindSteps(task: KindTask, plan: SetupPlan, active = -1, started = false): void {
+export function validateKindSteps(task: KindTask, plan: SetupPlan, active = -1, started: boolean | ReadonlySet<string> = false): void {
   const template = kindTemplate(task);
   const skipped = new Set(plan.skipped?.map(skip => skip.stepId));
   for (const stepId of skipped) {
@@ -122,6 +122,7 @@ export function validateKindSteps(task: KindTask, plan: SetupPlan, active = -1, 
   }
   const indexes = template.map(expected => plan.steps.findIndex(step => step.id === expected.id));
   const placed = indexes.reduce((last, index, t) => index >= 0 && index <= active ? t : last, -1);
+  const fixed = (index: number) => typeof started === "boolean" ? started && index === active : started.has(plan.steps[index]!.id);
   let last = -1;
   for (const [t, expected] of template.entries()) {
     const index = indexes[t]!;
@@ -133,7 +134,7 @@ export function validateKindSteps(task: KindTask, plan: SetupPlan, active = -1, 
     if (step.stage !== expected.stage) throw new Error(`Template step ${JSON.stringify(step.id)} must keep stage ${expected.stage}.`);
     const check = index >= active && expected.checks.find(check => !step.checks.includes(check));
     if (check) throw new Error(`Template step ${JSON.stringify(step.id)} must keep check ${JSON.stringify(check)}.`);
-    const skill = index >= active + Number(started) && expected.skills.find(skill => !step.execution.skills.includes(skill));
+    const skill = index >= active && !fixed(index) && expected.skills.find(skill => !step.execution.skills.includes(skill));
     if (skill) throw new Error(`Template step ${JSON.stringify(step.id)} must keep required skill ${skill}.`);
     if (index < last) throw new Error(`Keep template steps in template order; ${JSON.stringify(step.id)} is out of order.`);
     last = index;

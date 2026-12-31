@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { requiredStageChecks } from "./delivery-plan";
-import { normalizeLegacyDeliveryStages, requirePrWatch, setupPlanSchema, type SetupPlan, type SetupStep } from "./setup-plan";
+import { normalizeLegacyDeliveryStages, parallelGroup, requirePrWatch, setupPlanSchema, type SetupPlan, type SetupStep } from "./setup-plan";
 import type { TaskContext } from "./stage-evidence";
 import { DELIVERY_SKILL_INSTRUCTION, IMPLEMENTATION_GUIDE } from "./stage-prompts";
 import { kindTemplate, validateKindSteps } from "./task-kinds";
@@ -93,6 +93,13 @@ export function validateSetupProposal(
     reject("completed setup steps must remain structurally identical during recovery");
   }
   assertActiveChecksRetained(previousActive, proposedActive);
+  if (parallelGroup(parsed, activeStepId)[0]!.id !== activeStepId) reject("the active setup step cannot join a Parallel Group of completed steps");
+  // Recovery may split a Parallel Group, but each of its unfinished steps stays with its checks.
+  for (const step of parallelGroup(previousSetup, activeStepId).slice(1)) {
+    const kept = parsed.steps.find(candidate => candidate.id === step.id);
+    if (!kept || kept.stage !== step.stage) reject(`recovery must keep parallel step ${JSON.stringify(step.id)} in its stage`);
+    assertActiveChecksRetained(step, kept);
+  }
 }
 
 type SetupPromptInput = {
@@ -115,6 +122,7 @@ export function buildSetupPrompt(input: SetupPromptInput): string {
     IMPLEMENTATION_GUIDE,
     "You are the persistent task orchestrator. Plan the complete saved outcome, with only needed steps and children. Read /delivery's references/orchestration.md.",
     "Read treelanes_get_context for the full saved task and treelanes_catalog for live execution choices. Choose execution values the live catalog lists. Submit treelanes_apply_setup, then end this turn. Do not edit product code.",
+    "Option: adjacent review steps can share a `parallel` name and run at once in one worktree.",
     `Assignment: ${JSON.stringify({ environmentId: input.environmentId, requestId: input.requestId,
       taskRevision: input.taskRevision, stage: input.stage, activeStepId: input.activeStepId,
       recoveryReason: input.recoveryReason?.slice(0, 2048) ?? null })}`,

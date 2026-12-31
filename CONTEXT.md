@@ -65,6 +65,9 @@ _Avoid_: swarm, crew
 **Lesson**: A short fact that a worker saves for later workers in the same project. Fresh context shows the newest ones.
 _Avoid_: memory
 
+**Parallel Group**: Two or more adjacent Setup Steps of one Worktree Stage that run at the same time in one Git Worktree. Each step has its own worker and Completion Receipt. The first step's worker is the Stage Owner. The card moves on when every step has a receipt for the current files and Saved Task. When files change after a receipt, the board wakes that step's worker to check the change. PR Watch is never in a Parallel Group.
+_Avoid_: team, which is several workers in one Setup Step
+
 **Execution Choice**: The bb provider, model, supported reasoning effort, selected skill references, and reason for one Setup Step. The provider selects the harness. The board stores the resolved choice before dispatch.
 
 **Task Map**: The Settings section that lists each task kind's template steps, plus the orchestrator and automatic titles, with a harness, model, and effort for each. A saved choice binds setup planning and validation for steps that have not started. "Orchestrator chooses" leaves the choice open. Settings and health report a saved choice that the live catalog cannot run.

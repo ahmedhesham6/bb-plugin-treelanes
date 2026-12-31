@@ -20,7 +20,9 @@ type Execution = Omit<ResolvedStepExecution, "reason">;
 type TeamRow = { id: number; environment_id: string; project_id: string; stage_updated_at: number; stage: string; title: string; planned_at: number | null };
 type MemberRow = { id: number; team_id: number; name: string; responsibility: string; groups_json: string; thread_id: string | null;
   execution_json: string | null; status: "pending" | "starting" | "started" | "failed"; attempts: number; claimed_at: number; error: string | null;
-  told_lead: number; joined_at: number; left_at: number | null };
+  told_lead: number;
+  /** 1 for a worker of a Parallel Group. It has its own Setup Step, receipt and retries, and is a member only to talk. */
+  own_step: number; joined_at: number; left_at: number | null };
 type MessageRow = { id: number; sender: string; to_json: string; text: string; reply_to: number | null; at: number };
 type TaskRow = { id: number; team_id: number; title: string; detail: string | null; status: "open" | "done" | "cancelled"; assignee: string | null;
   needs_json: string; created_by: string; result: string | null; updated_at: number };
@@ -34,7 +36,7 @@ CREATE TABLE team_members (
   id INTEGER PRIMARY KEY AUTOINCREMENT, team_id INTEGER NOT NULL, name TEXT NOT NULL,
   responsibility TEXT NOT NULL, groups_json TEXT NOT NULL, thread_id TEXT, execution_json TEXT,
   status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, claimed_at INTEGER NOT NULL DEFAULT 0,
-  error TEXT, told_lead INTEGER NOT NULL DEFAULT 0, joined_at INTEGER NOT NULL, left_at INTEGER
+  error TEXT, told_lead INTEGER NOT NULL DEFAULT 0, own_step INTEGER NOT NULL DEFAULT 0, joined_at INTEGER NOT NULL, left_at INTEGER
 );
 CREATE UNIQUE INDEX team_members_name_idx ON team_members(team_id, name) WHERE left_at IS NULL;
 CREATE INDEX team_members_thread_idx ON team_members(thread_id);
@@ -127,6 +129,9 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     const joined = rows.find(row => (!environmentId || row.environment_id === environmentId) && isCurrent(row));
     if (joined) return { environmentId: joined.environment_id, name: joined.name };
     const env = environmentId ?? await hooks.environmentFor(threadId);
+    // Reading the card can enroll a fast worker of a Parallel Group.
+    const enrolled = threadIdMember(env, threadId);
+    if (enrolled) return { environmentId: env, name: enrolled.name };
     if (hooks.step(env)?.ownerThreadId === threadId) return { environmentId: env, name: LEAD };
     if (hooks.orchestrator(env) === threadId) return { environmentId: env, name: ORCHESTRATOR };
     // A fast worker can call a tool before the spawn response gives the board its thread ID.
@@ -146,7 +151,41 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     return { environmentId: self.environmentId, name: self.name };
   }
 
+  const threadIdMember = (environmentId: string, threadId: string) => {
+    const team = current(environmentId)?.team;
+    return team ? membersOf(team).find(member => member.thread_id === threadId) : undefined;
+  };
+
   // ---- Members
+
+  /** Keeps the workers of the card's Parallel Group in its team, without a message. Workers of an earlier start leave. */
+  async function enroll(environmentId: string, workers: { name: string; responsibility: string; threadId: string }[]) {
+    const known = workers.every(worker => threadIdMember(environmentId, worker.threadId));
+    const old = (row: MemberRow) => row.own_step && !workers.some(worker => worker.threadId === row.thread_id);
+    const before = current(environmentId)?.team;
+    if (!workers.length || !current(environmentId) || (known && before && !membersOf(before).some(old))) return;
+    const team = await ensureTeam(environmentId);
+    db.transaction(() => {
+      if (hooks.disposed() || !isCurrent(team)) return;
+      for (const row of membersOf(team)) if (old(row)) {
+        db.prepare("UPDATE team_members SET left_at = ? WHERE id = ?").run(Date.now(), row.id);
+        db.prepare("UPDATE team_deliveries SET status = 'failed', error = 'The member left.' WHERE team_id = ? AND recipient = ? AND status = 'waiting'").run(team.id, row.name);
+        db.prepare("UPDATE team_tasks SET assignee = NULL, updated_at = ? WHERE team_id = ? AND assignee = ? AND status = 'open'").run(Date.now(), team.id, row.name);
+      }
+      const members = membersOf(team);
+      const taken = new Set([LEAD, USER, ALL, ORCHESTRATOR, BOARD, ...members.map(member => member.name), ...members.flatMap(groupsOf)]);
+      for (const worker of workers.filter(worker => !members.some(member => member.thread_id === worker.threadId))) {
+        const base = worker.name.slice(0, 28);
+        let name = worker.name.slice(0, 32);
+        for (let count = 2; taken.has(name); count++) name = `${base}-${count}`;
+        taken.add(name);
+        insertMember.run(team.id, name, worker.responsibility, "[]", worker.threadId, null, "started", null, Date.now());
+        db.prepare("UPDATE team_members SET own_step = 1 WHERE team_id = ? AND name = ? AND left_at IS NULL").run(team.id, name);
+      }
+    })();
+    membersChanged(environmentId);
+    await deliver(team);
+  }
 
   async function resolveExecution(environmentId: string, projectId: string, member: Pick<NewMember, "providerId" | "model" | "reasoningLevel" | "skills">,
     planned?: Pick<Execution, "providerId" | "model" | "reasoningLevel">): Promise<Execution> {
@@ -338,6 +377,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     const team = current(environmentId)?.team;
     const member = team && membersOf(team).find(row => row.name === name);
     if (!member) throw new Error(`The team has no member ${name}.`);
+    if (member.own_step) throw new Error(`${name} runs its own Setup Step beside this one, so it stays until the steps end.`);
     const released = db.transaction(() => {
       db.prepare("UPDATE team_members SET left_at = ? WHERE id = ?").run(Date.now(), member.id);
       db.prepare("UPDATE team_deliveries SET status = 'failed', error = 'The member left.' WHERE team_id = ? AND recipient = ? AND status IN ('waiting', 'sending', 'held')").run(team.id, name);
@@ -652,7 +692,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     if (!members.length && !now?.step.planned.length) return null;
     const you = (await caller(threadId, environmentId)).name;
     return { you, members: [LEAD, ...members.map(member => member.name)],
-      instruction: you === LEAD ? "You lead this team and submit its receipt. Read /delivery's references/team.md." : you ? "You are a Team Member. The lead submits the receipt. Do your responsibility and write to the team with treelanes_message." : "Read treelanes_team for the team of this step." };
+      instruction: members.some(member => member.own_step && member.thread_id === threadId) ? "You run your own step in a Parallel Group and submit its receipt. The other steps' workers are in this team; lead is the Stage Owner. Write to them with treelanes_message." : you === LEAD ? "You lead this team and submit its receipt. Read /delivery's references/team.md." : you ? "You are a Team Member. The lead submits the receipt. Do your responsibility and write to the team with treelanes_message." : "Read treelanes_team for the team of this step." };
   }
 
   /** One pass for a card: planned members, starts, failed members, and messages that wait. */
@@ -665,6 +705,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     const threads = await threadsOf(team, options.listed);
     if (hooks.disposed() || !isCurrent(team)) return;
     for (const member of membersOf(team)) {
+      if (member.own_step) continue;
       const thread = member.thread_id ? threads.get(member.thread_id) : undefined;
       let problem = member.status === "failed" ? `did not start: ${member.error}` : null;
       if (thread?.archivedAt || thread?.deletedAt) problem = "has an archived or deleted thread.";
@@ -697,6 +738,6 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   const follow = (environmentId: string, from: number, to: number) => db.prepare("UPDATE OR IGNORE teams SET stage_updated_at = ?, planned_at = NULL WHERE environment_id = ? AND stage_updated_at = ?").run(to, environmentId, from);
   const threadIds = (environmentId: string) => { const team = current(environmentId)?.team; return team ? membersOf(team).flatMap(member => member.thread_id ?? []) : []; };
 
-  return { caller, memberCaller, addMembers, removeMember, changeGroups, send, changeTask, lessons, addLesson, removeLesson, working, cardTeam, view, agentView, context,
+  return { caller, memberCaller, addMembers, removeMember, changeGroups, send, changeTask, lessons, addLesson, removeLesson, working, cardTeam, view, agentView, context, enroll,
     tick, cardsOf, follow, threadIds, checkPlan, projectOf: async (environmentId: string) => (await bb.sdk.environments.get({ environmentId })).projectId };
 }
