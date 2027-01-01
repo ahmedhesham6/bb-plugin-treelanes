@@ -154,12 +154,12 @@ describe("a Crew thread in the sidebar", () => {
     expect(shown()).toEqual({ Inbox: ["Search filters"] });
   });
 
-  it.each([true, false])("makes its Captain the current one while it is open (tile: %s)", async isPinned => {
+  it.each([true, false])("makes its Captain a current one while it is open (tile: %s)", async isPinned => {
     await open([platform({ isPinned }), ...card()], [holds], { activeThreadId: "member" });
     expect(current()).toEqual(["Platform"]);
     cleanup();
     await open([platform({ isPinned }), ...card({ isPinned: true })], [holds], { activeThreadId: "thread-1" });
-    expect(current()).toEqual(["Search filters"]);
+    expect(current()).toEqual(["Platform", "Search filters"]);
   });
 
   it("does not change the Main Thread of its worktree, and settles that worktree only from its Main Thread", async () => {
@@ -171,6 +171,14 @@ describe("a Crew thread in the sidebar", () => {
     await waitFor(() => expect(view.inspection.rpcCalls.filter(call => call.method === "settle").map(call => call.input)).toEqual([{ threadId: "member" }]));
     expect(view.inspection.rpcCalls.filter(call => call.method === "saveMain")).toEqual([]);
   });
+});
+
+it("keeps a Captain as the Main Thread of its worktree, for when it is a thread again", async () => {
+  const view = await open([fixture("platform", "env-1", { title: "Platform", createdAt: 1 }), fixture("peer", "env-1", { createdAt: 2 })], [captain()], {}, {
+    listGroups: () => ({ mains: [{ projectId: "project", environmentId: "env-1", threadId: "platform" }], preferred: [], order: [] }),
+  });
+  expect(shown()).toEqual({ Captains: ["Platform"], Inbox: ["peer"] });
+  expect(view.inspection.rpcCalls.filter(call => call.method === "saveMain")).toEqual([]);
 });
 
 describe("the order of Captains", () => {

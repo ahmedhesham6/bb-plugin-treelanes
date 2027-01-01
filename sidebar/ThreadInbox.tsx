@@ -18,7 +18,7 @@ import {
   SelectValue,
 } from "./components/Select";
 import { useSelectionAnchor } from "./useSelectionAnchor";
-import { CaptainCard, placeCaptains, placeCrew } from "./Captains";
+import { CaptainCard, captainHolding, placeCaptains, placeCrew } from "./Captains";
 import { ThreadCard, rowIndent } from "./ThreadCard";
 import { useLifecycle } from "./useLifecycle";
 import { useThreadOrder } from "./useThreadOrder";
@@ -88,12 +88,12 @@ export function ThreadInbox({
       order.order,
       lifecycle.shelfFor,
     );
-  const deps = [threads, saved.mains, saved.preferred, order.order, lifecycle];
-  /** Each worktree with all its threads, also those that the list leaves to a Captain. */
-  const worktrees = useMemo(() => grouped(threads), deps);
+  const deps = [saved.mains, saved.preferred, order.order, lifecycle];
+  /** Each worktree as it is, also with its Captain and the threads that the list leaves to one. */
+  const worktrees = useMemo(() => grouped(listed), [listed, ...deps]);
   const groups = useMemo(
-    () => (held.size ? grouped(threads.filter((t) => !held.has(t.id))) : worktrees),
-    [...deps, held],
+    () => (captains.length ? grouped(threads.filter((t) => !held.has(t.id))) : worktrees),
+    [captains, worktrees, threads, held, ...deps],
   );
   const saving = useRef(new Set<string>());
   useEffect(() => {
@@ -125,6 +125,8 @@ export function ThreadInbox({
   }, [groups, saved.order, order.order]);
   const trees = useMemo(() => buildTrees(sorted), [sorted]);
   const active = threads.find((t) => t.id === activeThreadId);
+  // The Captain of an open Crew thread is current too, also when the thread has its own row.
+  const activeCaptain = active && captainHolding(active, [...shown.values()])?.threadId;
   // The tree that a selected thread opens. A thread with nothing below it opens none.
   const selectedGroup =
     (active &&
@@ -146,11 +148,11 @@ export function ThreadInbox({
   const previousSelection = useRef(activeThreadId);
   useEffect(() => {
     if (previousSelection.current !== activeThreadId) {
-      if (active && scope !== "all" && scope !== active.projectId && !held.has(active.id))
+      if (active && scope !== "all" && scope !== active.projectId && !activeCaptain)
         setScope(active.projectId);
       previousSelection.current = activeThreadId;
     }
-  }, [activeThreadId, active, scope, held]);
+  }, [activeThreadId, active, scope, activeCaptain]);
   /** A search opens each branch and shelf above a row it found. */
   const found = (nodes: readonly ThreadNode[]) =>
     query !== "" &&
@@ -218,7 +220,7 @@ export function ThreadInbox({
     const key = rowKey(node);
     return {
       thread,
-      isActive: thread.id === (held.get(activeThreadId ?? "") ?? activeThreadId),
+      isActive: thread.id === activeThreadId || thread.id === activeCaptain,
       canRegenerateTitle: !boardWorkers.has(thread.id),
       now,
       onNavigate,

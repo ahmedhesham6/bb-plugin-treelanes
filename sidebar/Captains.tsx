@@ -46,8 +46,8 @@ export const captainHolding = (
 
 /**
  * shown: the Captains of this project scope, by thread. held: the Crew threads
- * that stay with one of them, each with the thread of its Captain. A thread is
- * held only while the sidebar shows its Captain, so the user can always find it.
+ * that the list leaves to one of them. A thread is held only while the sidebar
+ * shows its Captain, so the user can always find it.
  */
 export function placeCrew(
   threads: readonly PluginSidebarThread[],
@@ -60,10 +60,11 @@ export function placeCrew(
       (scope === "all" || thread.projectId === scope || captain.crew.some((item) => item.projectId === scope)));
   const shown = new Map(captains.filter(inScope).map((captain) => [captain.threadId, captain]));
   const holders = [...shown.values()];
-  const held = new Map(threads.flatMap((thread) => {
-    const captain = shown.has(thread.id) || listed(thread) ? undefined : captainHolding(thread, holders);
-    return captain ? [[thread.id, captain.threadId] as const] : [];
-  }));
+  const held = new Set(
+    threads
+      .filter((thread) => !shown.has(thread.id) && !listed(thread) && captainHolding(thread, holders))
+      .map((thread) => thread.id),
+  );
   return { shown, held };
 }
 
@@ -118,7 +119,7 @@ export function CaptainCard({ thread, captain, isActive, now, canRegenerateTitle
                   <CaptainMark name={captain.name} color={captain.color} className="size-12 rounded-lg text-xl" />
                   {needsUser && <span aria-hidden="true" className="absolute -right-1 -top-1 size-2.5 rounded-full bg-indigo-600 dark:bg-indigo-400" />}
                   {(captain.paused || mark) && (
-                    <span className="absolute -bottom-0.5 -right-0.5 grid size-5 place-items-center rounded-tl-md bg-sidebar text-muted-foreground">
+                    <span className="absolute -bottom-0.5 -right-0.5 grid size-5 place-items-center rounded-md bg-sidebar text-muted-foreground">
                       {captain.paused ? <><Icon name="Pause" aria-hidden="true" className="size-3.5" /><span className="sr-only">Paused</span></> : mark}
                     </span>
                   )}
@@ -126,7 +127,8 @@ export function CaptainCard({ thread, captain, isActive, now, canRegenerateTitle
                 {name}
                 {needs}
               </div>
-              <span className="pointer-events-none absolute right-0 top-0 opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100">
+              {/* Right of the mark, between the dot and the working mark. */}
+              <span className="pointer-events-none absolute -right-1.5 top-3 opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100">
                 <RowMenuButton {...menu} />
               </span>
             </>
