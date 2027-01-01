@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   experimental_ProviderModelPicker as ProviderModelPicker,
   useRealtime,
@@ -10,20 +10,24 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server";
 import { BOARD, LEAD, newMemberSchema, USER, type TeamMemberView, type TeamMessageView, type TeamTaskAction, type TeamTaskView, type TeamView } from "./team-contract";
-import { Composer, errorText, MessageList, personName, recipientsOf, useDraft } from "./team-talk";
+import { Composer, errorText, MemberOrder, MessageList, PersonMark, personName, recipientsOf, useDraft } from "./team-talk";
 import { stageLabel, type StageId } from "./workflow";
 import { Button } from "./components/ui/button";
 import { COARSE_POINTER_TEXT_BASE_CLASS } from "./components/ui/coarse-pointer-sizing";
 import { Icon } from "./components/ui/icon";
 import { Input } from "./components/ui/input";
+import { Select } from "./components/ui/select";
 import { cn } from "./lib/utils";
+import { PLUGIN_ID } from "./plugin-id";
+import { ProviderGlyph } from "./sidebar/ProviderGlyph";
+import { StateIcon, stateClass, type WorkState } from "./status-mark";
 
 type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
 type Scope = { teamId?: number; with?: string };
 type Section = "talk" | "members" | "tasks";
 
 const fieldClass = cn("w-full min-w-0 rounded-md border border-input bg-transparent px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50", COARSE_POINTER_TEXT_BASE_CLASS);
-const rowClass = "flex min-h-11 w-full min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
+const rowClass = "flex min-h-11 w-full min-w-0 flex-1 items-start gap-2.5 px-3 py-2 text-left hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
 const hintClass = "p-6 text-center text-sm text-muted-foreground";
 
 /** Put a new read after the messages the reader already has. A different team replaces them. */
@@ -128,17 +132,23 @@ function ConfirmButton({ label, question, note, yes, busy, onConfirm }: { label:
   </span>;
 }
 
+function FoldButton({ open, onToggle, children }: { open: boolean; onToggle(): void; children: ReactNode }) {
+  return <Button variant="ghost" size="sm" className="m-1 gap-1.5 px-2 text-muted-foreground max-md:pointer-coarse:h-10" aria-expanded={open} onClick={onToggle}>
+    <Icon name={open ? "ChevronDown" : "ChevronRight"} aria-hidden="true" />{children}
+  </Button>;
+}
+
 function Labeled({ label, children }: { label: string; children: ReactNode }) {
   return <label className="block space-y-1"><span className="text-xs font-medium text-foreground">{label}</span>{children}</label>;
 }
 
-const STATUS: Record<TeamMemberView["status"], { rank: number; label: string; dot: string }> = {
-  "waiting-for-input": { rank: 0, label: "Waiting for you", dot: "bg-destructive" },
-  working: { rank: 1, label: "Working", dot: "bg-primary" },
-  starting: { rank: 2, label: "Starting", dot: "bg-primary/50" },
-  failed: { rank: 3, label: "Failed", dot: "bg-destructive" },
-  idle: { rank: 4, label: "Idle", dot: "bg-muted-foreground" },
-  left: { rank: 5, label: "Left", dot: "border border-muted-foreground" },
+const STATUS: Record<TeamMemberView["status"], { rank: number; label: string; state: WorkState }> = {
+  "waiting-for-input": { rank: 0, label: "Waiting for you", state: "input" },
+  working: { rank: 1, label: "Working", state: "working" },
+  starting: { rank: 2, label: "Starting", state: "starting" },
+  failed: { rank: 3, label: "Failed", state: "failed" },
+  idle: { rank: 4, label: "Idle", state: "idle" },
+  left: { rank: 5, label: "Left", state: "idle" },
 };
 const isWorking = (member: TeamMemberView) => ["working", "starting", "waiting-for-input"].includes(member.status);
 
@@ -150,26 +160,31 @@ function MemberRow({ member, status, editable, rpc, environmentId, refresh, onWr
   const remove = useAction();
   return (
     <li className="border-b border-border/60">
-      <div className="flex items-center">
+      <div className="flex items-start">
         <button type="button" aria-expanded={open} className={rowClass} onClick={() => setOpen(!open)}>
-          <span className={cn("size-2 shrink-0 rounded-full", STATUS[member.status].dot)} aria-hidden="true" />
+          <PersonMark name={member.isLead ? LEAD : member.name} className="mt-0.5" />
           <span className="min-w-0 flex-1">
-            <span className="flex items-baseline gap-2">
+            <span className="flex items-center gap-2">
               <span className="truncate text-sm font-medium text-foreground">{personName(member.name)}</span>
-              <span className={cn("shrink-0 text-xs text-muted-foreground", (member.status === "failed" || member.status === "waiting-for-input") && "text-destructive")}>{status}</span>
+              {status ? <span className={cn("ml-auto inline-flex shrink-0 items-center gap-1 text-xs", stateClass(STATUS[member.status].state), STATUS[member.status].state !== "idle" && "font-medium")}>
+                {STATUS[member.status].state === "idle" ? null : <StateIcon state={STATUS[member.status].state} className="size-3.5" />}{status}
+              </span> : null}
             </span>
-            <span className="block truncate text-xs text-muted-foreground">{member.responsibility}</span>
+            <span className="flex min-w-0 items-center gap-1 text-xs leading-5 text-muted-foreground">
+              {member.providerId ? <ProviderGlyph providerId={member.providerId} leading /> : null}
+              {member.model ?? member.providerId ? <span className="max-w-[45%] shrink-0 truncate">{member.model ?? member.providerId}</span> : null}
+              {open ? null : <span className="min-w-0 truncate">{member.model ?? member.providerId ? "· " : ""}{member.responsibility}</span>}
+            </span>
           </span>
         </button>
-        {member.threadId ? <Button variant="ghost" className="size-11 shrink-0 p-0 text-muted-foreground" aria-label={`Open the thread of ${personName(member.name)}`} onClick={() => onOpenThread(member.threadId!)}>
+        {member.threadId ? <Button variant="ghost" className="size-11 shrink-0 p-0 text-muted-foreground hover:text-foreground" aria-label={`Open the thread of ${personName(member.name)}`} onClick={() => onOpenThread(member.threadId!)}>
           <Icon name="ArrowUpRight" aria-hidden="true" />
         </Button> : null}
       </div>
-      {open ? <div className="space-y-2 px-3 pb-3 pl-7 text-xs leading-5 text-muted-foreground">
+      {open ? <div className="space-y-2 pb-3 pl-[3.125rem] pr-3 text-xs leading-5 text-muted-foreground">
         <p className="whitespace-pre-wrap break-words text-foreground">{member.responsibility}</p>
         {member.groups.length ? <p>Groups: {member.groups.join(", ")}</p> : null}
-        {member.model || member.providerId ? <p>Model: {[member.providerId, member.model].filter(Boolean).join(" · ")}</p> : null}
-        {member.error ? <p className="break-words text-destructive">{member.error}</p> : null}
+        {member.error ? <p className={cn("break-words", stateClass("failed"))}>{member.error}</p> : null}
         <div className="flex flex-wrap items-center gap-2">
           {editable && member.status !== "left" ? <Button variant="outline" size="sm" onClick={() => onWrite(member.name)}>Write</Button> : null}
           <Button variant="outline" size="sm" onClick={() => onRead(member.name)}>Show messages</Button>
@@ -241,6 +256,9 @@ function AddMember({ rpc, environmentId, leadThreadId, refresh, onClose }: {
   );
 }
 
+/** A shorter list needs no search. */
+const SEARCH_FROM = 6;
+
 function Members({ view, leadStatus, adding, setAdding, canAdd, row }: {
   view: TeamView; leadStatus: string | null; adding: ReactNode; setAdding(open: boolean): void; canAdd: boolean; row: (member: TeamMemberView, status: string) => ReactNode;
 }) {
@@ -251,26 +269,34 @@ function Members({ view, leadStatus, adding, setAdding, canAdd, row }: {
     .sort((a, b) => STATUS[a.status].rank - STATUS[b.status].rank || Number(b.isLead) - Number(a.isLead) || a.name.localeCompare(b.name));
   const here = found.filter(member => member.status !== "left");
   const left = found.filter(member => member.status === "left");
+  const canSearch = view.members.length > SEARCH_FROM;
   const draw = (member: TeamMemberView) => row(member, member.isLead && leadStatus !== null ? leadStatus : STATUS[member.status].label);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-2 border-b border-border p-2.5">
-        <Input aria-label="Search members" placeholder="Name, group or responsibility" value={search} onChange={event => setSearch(event.target.value)} className="h-9 min-w-0 flex-1" />
-        {canAdd && !adding ? <Button variant="outline" className="h-9" onClick={() => setAdding(true)}><Icon name="Plus" aria-hidden="true" />Add</Button> : null}
-      </div>
+      {canSearch || canAdd && !adding ? <div className="flex items-center justify-end gap-2 border-b border-border px-3 py-2">
+        {canSearch ? <span className="relative min-w-0 flex-1">
+          <Icon name="Search" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <Input aria-label="Search members" placeholder="Name, group or responsibility" value={search} onChange={event => setSearch(event.target.value)} className="h-8 pl-8 max-md:pointer-coarse:h-10" />
+        </span> : null}
+        {canAdd && !adding ? <Button variant="outline" size="sm" className="max-md:pointer-coarse:h-10" onClick={() => setAdding(true)}><Icon name="Plus" aria-hidden="true" />Add</Button> : null}
+      </div> : null}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {adding}
         <ul aria-label="Members">{here.map(draw)}</ul>
         {found.length ? null : <p className={hintClass}>No member matches.</p>}
-        {left.length ? <Button variant="ghost" size="sm" className="m-2" aria-expanded={showLeft} onClick={() => setShowLeft(!showLeft)}>{left.length} left the team</Button> : null}
+        {left.length ? <FoldButton open={showLeft} onToggle={() => setShowLeft(!showLeft)}>{left.length} left the team</FoldButton> : null}
         {showLeft && left.length ? <ul aria-label="Members who left">{left.map(draw)}</ul> : null}
       </div>
     </div>
   );
 }
 
-const TASK_STATUS: Record<TeamTaskView["status"], { rank: number; label: string }> = {
-  claimed: { rank: 0, label: "In progress" }, open: { rank: 1, label: "Ready" }, waiting: { rank: 2, label: "Waiting" }, done: { rank: 3, label: "Done" }, cancelled: { rank: 3, label: "Cancelled" },
+const TASK_STATUS: Record<TeamTaskView["status"], { rank: number; label: string; icon: ReactNode }> = {
+  claimed: { rank: 0, label: "In progress", icon: <StateIcon state="working" /> },
+  open: { rank: 1, label: "Ready", icon: <Icon name={`${PLUGIN_ID}/circle-dashed`} className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /> },
+  waiting: { rank: 2, label: "Waiting", icon: <Icon name="Clock" className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /> },
+  done: { rank: 3, label: "Done", icon: <StateIcon state="done" /> },
+  cancelled: { rank: 3, label: "Cancelled", icon: <Icon name="CircleX" className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /> },
 };
 const hasEnded = (task: TeamTaskView) => task.status === "done" || task.status === "cancelled";
 
@@ -289,15 +315,16 @@ function TaskRow({ task, tasks, members, editable, change }: {
   return (
     <li className="border-b border-border/60">
       <button type="button" aria-expanded={open} className={rowClass} onClick={() => setOpen(!open)}>
+        <span className="mt-0.5 inline-flex">{TASK_STATUS[task.status].icon}</span>
         <span className="min-w-0 flex-1">
-          <span className={cn("line-clamp-2 text-sm text-foreground", hasEnded(task) && "text-muted-foreground")}><span className="tabular-nums text-muted-foreground">#{task.id}</span> {task.title}</span>
-          <span className="block truncate text-xs text-muted-foreground">
+          <span className={cn("block text-sm text-foreground", !open && "line-clamp-2", hasEnded(task) && "text-muted-foreground")}><span className="tabular-nums text-muted-foreground">#{task.id}</span> {task.title}</span>
+          <span className="block truncate text-xs leading-5 text-muted-foreground">
             {[TASK_STATUS[task.status].label, task.assignee ? personName(task.assignee) : hasEnded(task) ? "" : "No one yet",
               task.status === "waiting" && blockers.length ? `waits for ${blockers.map(id => `#${id}`).join(", ")}` : ""].filter(Boolean).join(" · ")}
           </span>
         </span>
       </button>
-      {open ? <div className="space-y-2 px-3 pb-3 text-xs leading-5 text-muted-foreground">
+      {open ? <div className="space-y-2 pb-3 pl-[2.375rem] pr-3 text-xs leading-5 text-muted-foreground">
         {task.detail ? <p className="whitespace-pre-wrap break-words text-foreground">{task.detail}</p> : null}
         {task.result ? <p className="whitespace-pre-wrap break-words text-foreground">Result: {task.result}</p> : null}
         <p>Made by {personName(task.createdBy)}{task.needs.length ? `. Needs ${task.needs.map(id => `#${id}`).join(", ")}` : ""}</p>
@@ -310,12 +337,12 @@ function TaskRow({ task, tasks, members, editable, change }: {
             <Button type="button" variant="ghost" size="sm" onClick={() => setEnding(false)}>Back</Button></div>
         </form> : null}
         {editable && !hasEnded(task) && !ending ? <div className="flex flex-wrap items-center gap-2">
-          <select aria-label={`Give task ${task.id} to`} className={cn(fieldClass, "h-8 w-auto max-w-48")} disabled={action.busy} value={task.assignee ?? ""}
+          <Select aria-label={`Give task ${task.id} to`} className="max-w-48" disabled={action.busy} value={task.assignee ?? ""}
             onChange={event => { const to = event.target.value; if (to) void action.run(() => change({ action: "give", id: task.id, to })); }}>
             <option value="" disabled>Give to…</option>
             {task.assignee && task.assignee !== USER && !members.some(member => member.name === task.assignee && member.status !== "left") ? <option value={task.assignee}>{personName(task.assignee)}</option> : null}
             <AssigneeOptions members={members} />
-          </select>
+          </Select>
           <Button variant="outline" size="sm" disabled={action.busy} onClick={() => setEnding(true)}>Done</Button>
           {task.assignee ? <Button variant="outline" size="sm" disabled={action.busy} onClick={() => void action.run(() => change({ action: "release", id: task.id }))}>Release</Button> : null}
           <ConfirmButton label="Cancel task" question={`Cancel task ${task.id}?`} yes="Cancel task" busy={action.busy} onConfirm={() => void action.run(() => change({ action: "cancel", id: task.id }))} />
@@ -328,7 +355,7 @@ function TaskRow({ task, tasks, members, editable, change }: {
 
 function Tasks({ view, editable, change }: { view: TeamView; editable: boolean; change: (change: TeamTaskAction) => Promise<void> }) {
   const [creating, setCreating] = useState(false);
-  const [showEnded, setShowEnded] = useState(false);
+  const [endedFold, setEndedFold] = useState<boolean | null>(null);
   const [title, setTitle] = useState("");
   const [detail, setDetail] = useState("");
   const [assignee, setAssignee] = useState("");
@@ -336,6 +363,10 @@ function Tasks({ view, editable, change }: { view: TeamView; editable: boolean; 
   const create = useAction();
   const open = view.tasks.filter(task => !hasEnded(task)).sort((a, b) => TASK_STATUS[a.status].rank - TASK_STATUS[b.status].rank || a.id - b.id);
   const ended = view.tasks.filter(hasEnded).sort((a, b) => b.updatedAt - a.updatedAt);
+  const done = ended.filter(task => task.status === "done").length;
+  const wanted = view.tasks.filter(task => task.status !== "cancelled").length;
+  // With no open task, the ended ones are what there is to read.
+  const showEnded = endedFold ?? !open.length;
   const draw = (task: TeamTaskView) => <TaskRow key={task.id} task={task} tasks={view.tasks} members={view.members} editable={editable} change={change} />;
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -345,10 +376,10 @@ function Tasks({ view, editable, change }: { view: TeamView; editable: boolean; 
   }
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      {!editable ? null : creating ? <form aria-label="New task" className="space-y-3 border-b border-border bg-muted/20 p-3" onSubmit={event => void submit(event)}>
+      {editable && creating ? <form aria-label="New task" className="space-y-3 border-b border-border bg-muted/20 p-3" onSubmit={event => void submit(event)}>
         <Labeled label="Task"><Input autoFocus className="h-9" maxLength={300} value={title} onChange={event => setTitle(event.target.value)} /></Labeled>
         <Labeled label="Detail (optional)"><textarea rows={3} className={cn(fieldClass, "resize-y py-1.5")} value={detail} onChange={event => setDetail(event.target.value)} /></Labeled>
-        <Labeled label="For"><select className={cn(fieldClass, "h-9")} value={assignee} onChange={event => setAssignee(event.target.value)}><option value="">Any member</option><AssigneeOptions members={view.members} /></select></Labeled>
+        <Labeled label="For"><Select className="h-9" value={assignee} onChange={event => setAssignee(event.target.value)}><option value="">Any member</option><AssigneeOptions members={view.members} /></Select></Labeled>
         {open.length ? <details><summary className="cursor-pointer text-xs font-medium text-foreground">Waits for{needs.length ? ` ${needs.map(id => `#${id}`).join(", ")}` : " no task"}</summary>
           <div className="mt-1 max-h-40 overflow-y-auto">{open.map(task => <label key={task.id} className="flex min-h-8 items-center gap-2 text-xs text-foreground">
             <input type="checkbox" checked={needs.includes(task.id)} onChange={() => setNeeds(needs.includes(task.id) ? needs.filter(id => id !== task.id) : [...needs, task.id])} /><span className="truncate">#{task.id} {task.title}</span>
@@ -356,10 +387,13 @@ function Tasks({ view, editable, change }: { view: TeamView; editable: boolean; 
         <Failure error={create.error} />
         <div className="flex gap-2"><Button type="submit" size="sm" disabled={create.busy || !title.trim()}>{create.busy ? "Creating…" : "Create task"}</Button>
           <Button type="button" variant="ghost" size="sm" onClick={() => setCreating(false)}>Close</Button></div>
-      </form> : <div className="border-b border-border p-2.5"><Button variant="outline" className="h-9" onClick={() => setCreating(true)}><Icon name="Plus" aria-hidden="true" />New task</Button></div>}
+      </form> : wanted || editable ? <div className="flex items-center gap-3 border-b border-border px-3 py-2">
+        {wanted ? <span className="text-xs tabular-nums text-muted-foreground">{done} of {wanted} done</span> : null}
+        {editable ? <Button variant="outline" size="sm" className="ml-auto max-md:pointer-coarse:h-10" onClick={() => setCreating(true)}><Icon name="Plus" aria-hidden="true" />New task</Button> : null}
+      </div> : null}
       <ul aria-label="Shared tasks">{open.map(draw)}</ul>
-      {open.length ? null : <p className={hintClass}>No open tasks.</p>}
-      {ended.length ? <Button variant="ghost" size="sm" className="m-2" aria-expanded={showEnded} onClick={() => setShowEnded(!showEnded)}>{ended.length} ended</Button> : null}
+      {view.tasks.length ? null : <p className={hintClass}>{editable ? "No shared tasks yet. Each member, the lead and you can add one." : "This team had no shared tasks."}</p>}
+      {ended.length ? <FoldButton open={showEnded} onToggle={() => setEndedFold(!showEnded)}>{ended.length} ended</FoldButton> : null}
       {showEnded ? <ul aria-label="Ended tasks">{ended.map(draw)}</ul> : null}
     </div>
   );
@@ -374,7 +408,8 @@ export function TeamTab({ environmentId, threadId, onOpenThread }: { environment
   const [jump, setJump] = useState(0);
   const [draft, change] = useDraft(environmentId);
   const input = useRef<HTMLTextAreaElement>(null);
-  const filterId = useId();
+  const order = view?.members.map(member => member.name).join(" ") ?? "";
+  const memberOrder = useMemo(() => order.split(" ").filter(name => name !== LEAD), [order]);
   const options = useMemo(() => recipientsOf(view?.members ?? []), [view?.members]);
 
   const write = useCallback((part: Parameters<typeof change>[0]) => {
@@ -405,26 +440,38 @@ export function TeamTab({ environmentId, threadId, onOpenThread }: { environment
     .filter(name => ![LEAD, USER, BOARD].includes(name)).sort();
 
   return (
+    <MemberOrder.Provider value={memberOrder}>
     <section aria-label="Team" className="flex h-full min-h-0 flex-col bg-background text-foreground">
       {error ? <p role="alert" className="border-b border-destructive/30 px-3 py-2 text-xs text-destructive">{error}</p> : null}
-      {view.team || earlier.length ? <header className="space-y-2 border-b border-border px-3 py-2">
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <p className="min-w-0 truncate text-sm font-medium">{view.team?.title ?? "No team in this step"}</p>
-          {earlier.length ? <select aria-label="Team to show" className={cn(fieldClass, "h-8 w-auto max-w-36 shrink-0")} value={view.team && !editable ? view.team.id : ""}
+      {view.team || earlier.length ? <header className="border-b border-border">
+        <div className="flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-1.5">
+          {earlier.length ? <Select aria-label="Team to show" className="-ml-2 min-w-0" selectClassName="border-transparent pl-2 font-medium [field-sizing:content]" value={view.team && !editable ? view.team.id : ""}
             onChange={event => { setScope(event.target.value ? { teamId: Number(event.target.value) } : {}); setAdding(false); }}>
-            {editable || view.canStart ? <option value="">This step</option> : null}
+            {editable || view.canStart ? <option value="">{editable ? `${view.team!.title} (this step)` : "This step"}</option> : null}
             {earlier.map(team => <option key={team.id} value={team.id}>{team.title} ({stageLabel(team.stage as StageId)})</option>)}
-          </select> : null}
+          </Select> : <p className="min-w-0 truncate text-sm font-medium">{view.team?.title}</p>}
+          {view.team ? <p className="flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
+            {editable && working ? <StateIcon state="working" className="size-3.5" /> : null}
+            {[editable ? `${working} of ${members.length} working` : "Ended, read only", editable && waitingForTeam ? "Waiting for team" : ""].filter(Boolean).join(" · ")}
+          </p> : null}
         </div>
-        {view.team ? <p className="text-xs text-muted-foreground">
-          {[stageLabel(view.team.stage as StageId), editable ? `${working} of ${members.length} working` : "Ended, read only", editable && waitingForTeam ? "Waiting for team" : ""].filter(Boolean).join(" · ")}
-        </p> : null}
-        {view.team ? <div role="group" aria-label="Team sections" className="flex rounded-md border border-border bg-muted/30 p-0.5">
-          {([["talk", "Talk", null], ["members", "Members", members.length], ["tasks", "Tasks", openTasks]] as const).map(([id, label, count]) => (
-            <Button key={id} variant={section === id ? "secondary" : "ghost"} className="h-8 min-w-0 flex-auto gap-1 px-1 text-xs" aria-pressed={section === id} onClick={() => setSection(id)}>
-              {label}{count ? <span className="tabular-nums text-muted-foreground">{count}</span> : null}
-            </Button>
-          ))}
+        {view.team ? <div className="flex items-end justify-between gap-2 px-3">
+          <div role="group" aria-label="Team sections" className="flex gap-4">
+            {([["talk", "Talk", null], ["members", "Members", members.length], ["tasks", "Tasks", openTasks]] as const).map(([id, label, count]) => (
+              <button key={id} type="button" aria-pressed={section === id} onClick={() => setSection(id)}
+                className={cn("-mb-px flex min-h-9 items-center gap-1 border-b-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:pointer-coarse:min-h-11",
+                  section === id ? "border-foreground font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>
+                {label}{count ? <span className="text-xs tabular-nums text-muted-foreground">{count}</span> : null}
+              </button>
+            ))}
+          </div>
+          {section === "talk" ? <Select aria-label="Show" className="mb-0.5 -mr-2 min-w-0 max-md:pointer-coarse:mb-0" selectClassName="border-transparent text-muted-foreground [field-sizing:content]" value={scope.with ?? ""}
+            onChange={event => setScope({ ...(scope.teamId === undefined ? {} : { teamId: scope.teamId }), ...(event.target.value ? { with: event.target.value } : {}) })}>
+            <option value="">All messages</option>
+            <option value={USER}>From or to you</option>
+            <option value={LEAD}>From or to the lead</option>
+            {names.map(name => <option key={name} value={name}>From or to {name}</option>)}
+          </Select> : null}
         </div> : null}
       </header> : null}
       {editable && view.paused ? <p role="status" className="border-b border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">This card is paused. Members get messages after you resume it.</p> : null}
@@ -435,15 +482,6 @@ export function TeamTab({ environmentId, threadId, onOpenThread }: { environment
       </div> : null}
 
       {view.team ? <div className={cn("min-h-0 flex-1 flex-col", section === "talk" ? "flex" : "hidden")}>
-        <div className="flex items-center gap-2 border-b border-border px-3 py-1.5">
-          <label htmlFor={filterId} className="shrink-0 text-xs text-muted-foreground">Show</label>
-          <select id={filterId} className={cn(fieldClass, "h-8")} value={scope.with ?? ""} onChange={event => setScope({ ...(scope.teamId === undefined ? {} : { teamId: scope.teamId }), ...(event.target.value ? { with: event.target.value } : {}) })}>
-            <option value="">All messages</option>
-            <option value={USER}>From or to you</option>
-            <option value={LEAD}>From or to the lead</option>
-            {names.map(name => <option key={name} value={name}>From or to {name}</option>)}
-          </select>
-        </div>
         {current ? <MessageList key={`${view.team.id}:${scope.with ?? ""}`} messages={view.messages} hasOlder={view.hasOlder} shown={section === "talk"} jump={jump} onOlder={older}
           onReply={editable ? reply : null} empty={scope.with ? "No messages from or to this member." : "No messages yet."} />
           : <p role="status" className={cn(hintClass, "flex-1")}>Loading messages…</p>}
@@ -459,6 +497,7 @@ export function TeamTab({ environmentId, threadId, onOpenThread }: { environment
           onWrite={name => write({ to: [name], replyTo: null })} onRead={name => { setScope({ ...(scope.teamId === undefined ? {} : { teamId: scope.teamId }), with: name }); setSection("talk"); }} />} /> : null}
       {view.team && section === "tasks" ? <Tasks view={view} editable={editable} change={async item => { await rpc.call("changeTeamTask", { environmentId, change: item }); await refresh(); }} /> : null}
     </section>
+    </MemberOrder.Provider>
   );
 }
 

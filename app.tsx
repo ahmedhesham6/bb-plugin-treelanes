@@ -31,6 +31,7 @@ import { PLUGIN_ID } from "./plugin-id";
 import { ThreadInbox } from "./sidebar/ThreadInbox";
 import { ParentChip } from "./sidebar/ParentChip";
 import { SubagentsChip } from "./sidebar/SubagentsChip";
+import { StateIcon, stateClass, type WorkState } from "./status-mark";
 import { TaskMapSettings } from "./task-map-settings";
 import { TeamTab, ThreadTeamTab } from "./team-tab";
 
@@ -108,6 +109,9 @@ const STAGE_ICONS: Record<StageId, React.ComponentProps<typeof Icon>["name"]> =
     done: "Check",
   };
 
+const cardActionClass =
+  "size-8 p-0 text-muted-foreground hover:text-foreground pointer-coarse:size-10";
+
 /** A card shows each thread up to this number. Above it, the rows of Team Members fold. */
 const MAX_THREAD_ROWS = 6;
 
@@ -125,11 +129,11 @@ function statusText(status: Card["status"]): string {
   return "Idle";
 }
 
-function statusClass(status: Card["status"]): string {
-  if (status === "active" || status === "pending" || status === "starting")
-    return "bg-primary";
-  if (status === "error") return "bg-destructive";
-  return "bg-muted-foreground";
+function threadState(thread: { status: Card["status"]; hasPendingInteraction: boolean }): WorkState {
+  if (thread.hasPendingInteraction) return "input";
+  if (thread.status === "error") return "failed";
+  if (thread.status === "active" || thread.status === "stopping") return "working";
+  return thread.status === "pending" || thread.status === "starting" ? "starting" : "idle";
 }
 
 function cardHasLiveWork(card: Card): boolean {
@@ -249,6 +253,13 @@ function WorkCard({
 }) {
   const liveWork = cardHasLiveWork(card);
   const needsAttention = cardNeedsAttention(card);
+  const state: WorkState = card.hasPendingInteraction
+    ? "input"
+    : needsAttention
+      ? "failed"
+      : liveWork
+        ? "working"
+        : "idle";
   const pendingSettles = useRef(new Set<string>());
   const [settling, setSettling] = useState(() => new Set<string>());
   const [settleError, setSettleError] = useState<string | null>(null);
@@ -285,26 +296,16 @@ function WorkCard({
         type="button"
         onClick={() => onOpen(thread.id)}
         className={cn(
-          "group/thread flex min-h-11 min-w-0 flex-1 items-center gap-2 px-2 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-background hover:text-foreground focus-visible:bg-background focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "group/thread flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-11",
           thread.parentThreadId && "pl-5",
         )}
       >
-        <span
-          className={cn(
-            "size-1.5 shrink-0 rounded-full",
-            thread.hasPendingInteraction
-              ? "bg-destructive"
-              : statusClass(thread.status),
-          )}
+        <StateIcon
+          state={threadState(thread)}
+          label={{ input: "Waiting for you", failed: "Failed", working: "Working", starting: "Starting", done: undefined, idle: undefined }[threadState(thread)]}
+          className="size-3.5"
         />
         <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-        {thread.hasPendingInteraction ? (
-          <Icon
-            name="AlertCircle"
-            className="size-3.5 shrink-0 text-destructive"
-            aria-label="Waiting for you"
-          />
-        ) : null}
         <Icon
           name="ArrowUpRight"
           className="size-3.5 shrink-0 opacity-0 transition-opacity group-hover/thread:opacity-70 group-focus-within/thread:opacity-70"
@@ -323,7 +324,7 @@ function WorkCard({
               : "Wait for live work and pending questions to finish"
         }
         disabled={saving || !thread.canSettle || settling.has(thread.id)}
-        className="flex size-11 shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
+        className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-state-hover hover:text-foreground pointer-coarse:size-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
         onClick={(event) => {
           event.stopPropagation();
           void settle(thread.id);
@@ -362,35 +363,58 @@ function WorkCard({
       aria-current={selected ? "true" : undefined}
     >
       <div className="relative z-10">
-        <div className="mb-3 flex items-start justify-between gap-2">
+        <div className="flex items-start justify-between gap-2">
           <button
             type="button"
             onClick={() => onOpen(mainThreadId(card))}
             className="min-w-0 flex-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={`Open ${card.worktreeName}`}
           >
-            <span className="flex items-center gap-2">
-              <Icon
-                name="GitBranch"
-                className="size-4 shrink-0 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <span className="line-clamp-2 text-pretty text-sm font-semibold text-foreground">
-                {card.worktreeName}
-              </span>
+            <span className="line-clamp-2 break-words text-sm font-semibold text-foreground">
+              {card.worktreeName}
             </span>
             {card.branchName && card.branchName !== card.worktreeName ? (
-              <span className="mt-1 block truncate pl-6 font-mono text-xs text-muted-foreground">
+              <span className="mt-0.5 block truncate font-mono text-xs text-muted-foreground">
                 {card.branchName}
               </span>
             ) : null}
+            <span className="mt-0.5 block truncate text-xs tabular-nums text-muted-foreground">
+              {showProject ? `${card.projectName} · ` : ""}
+              {relativeTime(card.updatedAt)}
+            </span>
           </button>
-          <div className="flex shrink-0 items-center gap-1">
+          <Icon
+            name="DragDropVertical"
+            className="mt-0.5 size-4 shrink-0 text-muted-foreground opacity-40 transition-opacity group-hover:opacity-100"
+            aria-hidden="true"
+          />
+        </div>
+
+        <div className="mb-2 mt-1 flex min-h-8 items-center justify-between gap-2">
+          <span
+            className={cn(
+              "inline-flex min-w-0 items-center gap-1.5 text-xs",
+              stateClass(state),
+              state !== "idle" && "font-medium",
+            )}
+          >
+            <StateIcon state={state} className={state === "idle" ? "-mx-[5px]" : undefined} />
+            <span className={cn("truncate", state === "idle" && "pl-1")}>
+              {card.hasPendingInteraction
+                ? "Waiting for you"
+                : needsAttention
+                  ? "Needs attention"
+                  : liveWork
+                    ? "In progress"
+                    : statusText(card.status)}
+            </span>
+          </span>
+          <div className="-mr-1.5 flex shrink-0 items-center gap-0.5">
             {card.team ? null : (
               <Button
                 type="button"
                 variant="ghost"
-                className="size-8 p-0 text-muted-foreground hover:text-foreground"
+                className={cardActionClass}
                 onClick={() => onTeam(card.environmentId)}
                 aria-label={`Team of ${card.worktreeName}`}
               >
@@ -400,7 +424,7 @@ function WorkCard({
             <Button
               type="button"
               variant="ghost"
-              className="size-8 p-0 text-muted-foreground hover:text-foreground"
+              className={cardActionClass}
               onClick={() => onReview(card)}
               aria-label={`Review changes in ${card.worktreeName}`}
             >
@@ -409,17 +433,12 @@ function WorkCard({
             <Button
               type="button"
               variant="ghost"
-              className="size-8 p-0 text-muted-foreground hover:text-foreground"
+              className={cardActionClass}
               onClick={() => onNewThread(card)}
               aria-label={`New thread in ${card.worktreeName}`}
             >
               <Icon name="MessageCirclePlus" aria-hidden="true" />
             </Button>
-            <Icon
-              name="DragDropVertical"
-              className="size-4 shrink-0 text-muted-foreground opacity-40 transition-opacity group-hover:opacity-100"
-              aria-hidden="true"
-            />
           </div>
         </div>
 
@@ -449,33 +468,32 @@ function WorkCard({
             onClick={() => onTeam(card.environmentId)}
             aria-label={`Team of ${card.worktreeName}`}
             aria-describedby={teamTextId}
-            className="mb-3 flex min-h-9 w-full items-center gap-2 rounded-md border border-border px-2 py-1 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="mb-2 flex min-h-9 w-full items-center gap-2 rounded-md bg-muted/50 px-2 py-1.5 text-left text-xs text-foreground outline-none transition-colors hover:bg-state-active pointer-coarse:min-h-11 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <Icon name={`${PLUGIN_ID}/team`} className="size-4 shrink-0" aria-hidden="true" />
-            <span id={teamTextId} className="flex min-w-0 flex-1 flex-wrap justify-between gap-x-3 tabular-nums">
+            <Icon name={`${PLUGIN_ID}/team`} className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span id={teamTextId} className="flex min-w-0 flex-1 flex-col tabular-nums">
               <span>
                 {card.team.members} {card.team.members === 1 ? "member" : "members"}, {card.team.working} working
               </span>
-              {card.team.waitingForTeam ? <span>Waiting for team</span> : null}
+              {card.team.waitingForTeam ? <span className="text-muted-foreground">Waiting for team</span> : null}
             </span>
+            <Icon name="ChevronRight" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </button>
         ) : null}
 
-        <div className="mb-3 overflow-hidden rounded-md border border-border bg-muted/30">
-          <div className="flex min-h-8 items-center justify-between border-b border-border px-2 text-xs font-medium text-muted-foreground">
+        <div className="-mx-1.5 border-t border-border pt-1.5">
+          <div className="flex min-h-7 items-center gap-1.5 px-1.5 text-xs font-medium text-muted-foreground">
             <span>Unsettled threads</span>
-            <span className="min-w-5 rounded bg-muted px-1 text-center tabular-nums">
-              {card.threads.length}
-            </span>
+            <span className="font-normal tabular-nums">{card.threads.length}</span>
           </div>
-          <div className="divide-y divide-border/70">
+          <div>
             {shownThreads.map(threadRow)}
             {foldedThreads.length > 0 ? (
               <button
                 type="button"
                 aria-expanded={showMembers}
                 onClick={() => setShowMembers(!showMembers)}
-                className="flex min-h-11 w-full items-center gap-2 px-2 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                className="flex min-h-8 w-full items-center gap-1.5 rounded-md px-1.5 pl-5 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-state-hover hover:text-foreground pointer-coarse:min-h-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 <Icon
                   name={showMembers ? "ChevronDown" : "ChevronRight"}
@@ -486,38 +504,11 @@ function WorkCard({
               </button>
             ) : null}
             {showMembers && foldedThreads.length > 0 ? (
-              <div className="max-h-72 divide-y divide-border/70 overflow-y-auto">
+              <div className="max-h-72 overflow-y-auto">
                 {foldedThreads.map(threadRow)}
               </div>
             ) : null}
           </div>
-        </div>
-
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs leading-4 text-muted-foreground">
-          <span className="inline-flex min-w-0 items-center gap-2">
-            <span
-              className={cn(
-                "size-2 shrink-0 rounded-full",
-                needsAttention ? "bg-destructive" : statusClass(card.status),
-              )}
-              aria-hidden="true"
-            />
-            <span
-              className={cn("truncate", needsAttention && "text-destructive")}
-            >
-              {card.hasPendingInteraction
-                ? "Waiting for you"
-                : needsAttention
-                  ? "Needs attention"
-                  : liveWork
-                    ? "In progress"
-                    : statusText(card.status)}
-            </span>
-          </span>
-          <span className="min-w-0 truncate text-right tabular-nums">
-            {relativeTime(card.updatedAt)}
-            {showProject ? ` · ${card.projectName}` : ""}
-          </span>
         </div>
 
         {settleError || error ? (

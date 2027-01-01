@@ -28,3 +28,23 @@ it("adds, repeats and removes swarm rows, and saves them in order", async () => 
   expect(saved[0]).toEqual({ "swarm/reviewer-2": { providerId: "claude-code", model: "opus" }, "swarm/reviewer-3": { providerId: "claude-code", model: "fable" }, "swarm/worker-1": {} });
   slot.lifecycle.unmount();
 });
+
+it("shows a model and an effort only after the choice they need, and opens a kind whose saved choice cannot run", async () => {
+  const layout = taskMapLayout();
+  const [broken, closed] = [layout.kinds[0]!, layout.kinds[1]!];
+  const app = await loadPluginApp(() => import("./app"));
+  const slot = renderSlot(app.settingsSections.find(item => item.id === "task-map")! as never, {} as never, { rpc: {
+    getTaskMap: () => ({ ...layout, choices: { [broken.steps[0]!.slot]: { providerId: "gone" } }, problems: [{ slot: broken.steps[0]!.slot, message: "No such harness." }],
+      providers: [{ id: "claude-code", name: "Claude Code", available: true }], models: { "claude-code": [{ model: "opus", name: "Opus", efforts: ["low"] }] } }),
+  } as never });
+  const lead = await slot.findByLabelText("Lead harness");
+  expect([slot.queryByLabelText("Lead model"), slot.queryByLabelText("Lead effort")]).toEqual([null, null]);
+  fireEvent.change(lead, { target: { value: "claude-code" } });
+  expect(slot.queryByLabelText("Lead effort")).toBeNull();
+  fireEvent.change(slot.getByLabelText("Lead model"), { target: { value: "opus" } });
+  expect(slot.getByLabelText("Lead effort")).toBeTruthy();
+  const details = (kind: string) => slot.getByText(kind.replace("-", " "), { selector: "summary span" }).closest("details")!;
+  expect([details(broken.kind).open, details(closed.kind).open]).toEqual([true, false]);
+  expect(slot.getByText("1 unavailable")).toBeTruthy();
+  slot.lifecycle.unmount();
+});

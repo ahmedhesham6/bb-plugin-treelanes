@@ -147,6 +147,17 @@ describe("Team tab: the talk", () => {
     expect(slot.queryByRole("button", { name: /new message/ })).toBeNull();
     slot.lifecycle.unmount();
   });
+
+  it("names the writer once for messages in a row to the same readers, and again after a pause, a reply or another reader", async () => {
+    const { slot } = await open(() => teamView({ messages: [
+      message(1, "ada", ["bo"]), message(2, "ada", ["bo"]), message(3, "ada", ["bo"], { replyTo: 1 }), message(4, "ada", ["lead"]), message(5, "ada", ["lead"], { at: 400_000 }),
+    ] }));
+    const headed = [...slot.container.querySelectorAll("[data-message]")].map(row => row.querySelector("[data-letters]") !== null);
+    expect(headed).toEqual([true, false, true, true, true]);
+    // A screen reader and a reply still get the name of each message.
+    expect(slot.getByRole("button", { name: "Reply to ada, message 2" })).toBeTruthy();
+    slot.lifecycle.unmount();
+  });
 });
 
 describe("Team tab: members and tasks", () => {
@@ -268,6 +279,29 @@ describe("Team tab: members and tasks", () => {
     await slot.findByText("Text 1");
     expect((slot.getByRole("combobox", { name: "Team to show" }) as HTMLSelectElement).value).toBe("2");
     expect(slot.queryByRole("option", { name: "This step" })).toBeNull();
+    slot.lifecycle.unmount();
+  });
+
+  it("shows the harness and model of each member, and no search for a short list", async () => {
+    const { slot } = await open(() => teamView());
+    fireEvent.click(slot.getByRole("button", { name: /^Members/ }));
+    const ada = within(slot.getByRole("button", { name: /^ada/ }));
+    expect([ada.getByText("Working"), ada.getByRole("img", { name: "Claude Code" }), ada.getByText("model-one")]).toHaveLength(3);
+    expect(slot.queryByRole("textbox", { name: "Search members" })).toBeNull();
+    slot.lifecycle.unmount();
+  });
+
+  it("says how many tasks are done, and opens the ended ones when no other task is left", async () => {
+    const task = (id: number, status: string) => ({ id, title: `Task ${id}`, detail: null, status, assignee: null, needs: [], result: null, createdBy: "lead", createdAt: id, updatedAt: id });
+    let tasks = [task(1, "done"), task(2, "claimed"), task(3, "cancelled")];
+    const { slot, id } = await open(() => teamView({ tasks: tasks as never }));
+    fireEvent.click(slot.getByRole("button", { name: /^Tasks/ }));
+    expect(slot.getByText("1 of 2 done")).toBeTruthy();
+    expect(slot.queryByText("Task 1", { exact: false })).toBeNull();
+    tasks = [task(1, "done"), task(2, "done"), task(3, "cancelled")];
+    await slot.behavior.emitRealtime("team-changed", { environmentId: id });
+    await slot.findByText("2 of 2 done");
+    expect(within(slot.getByRole("list", { name: "Ended tasks" })).getAllByRole("listitem")).toHaveLength(3);
     slot.lifecycle.unmount();
   });
 });

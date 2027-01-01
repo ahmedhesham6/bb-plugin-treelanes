@@ -1,6 +1,6 @@
 import { Icon } from "../components/ui/icon";
 import { cn } from "../lib/utils";
-import { PLUGIN_ID } from "../plugin-id";
+import { WORK_STATE } from "../status-mark";
 import type { groupAttentionItems } from "./groups";
 import { relativeTimeLabel } from "./relative-time";
 
@@ -10,26 +10,10 @@ const CARD_STATUS: Record<
   AttentionItem["kind"],
   { label: string; icon: string; className: string }
 > = {
-  input: {
-    label: "Input",
-    icon: "MessageQuestion",
-    className: "text-indigo-600 dark:text-indigo-300",
-  },
-  failed: {
-    label: "Failed",
-    icon: "AlertCircle",
-    className: "text-red-700 dark:text-red-400",
-  },
-  running: {
-    label: "Working",
-    icon: `${PLUGIN_ID}/status-working`,
-    className: "text-blue-700 dark:text-blue-400",
-  },
-  unread: {
-    label: "Done",
-    icon: "CircleCheck",
-    className: "text-success-foreground",
-  },
+  input: { label: "Input", ...WORK_STATE.input },
+  failed: { label: "Failed", ...WORK_STATE.failed },
+  running: { label: "Working", ...WORK_STATE.working },
+  unread: { label: "Done", ...WORK_STATE.done },
 };
 
 /**
