@@ -241,6 +241,7 @@ export function createCrew(bb: BbPluginApi, db: Db, hooks: {
     return run;
   }
   async function startOnce(captainId: number) {
+    if (hooks.disposed()) return;
     const now = Date.now();
     const due = active(captainId).filter(row => !row.thread_id && (row.state === "planned" ? row.claimed_at <= now - START_PAUSE_MS && needsOf(row).every(need => done(readItem(need))) : row.state === "starting" && row.claimed_at <= now - START_LEASE_MS));
     for (const row of due) {
@@ -403,6 +404,7 @@ export function createCrew(bb: BbPluginApi, db: Db, hooks: {
 
   /** Looks at the started items of a Crew, or at one, and saves what changed. */
   async function observe(captainId: number, itemId?: number, lastText?: string | null) {
+    if (hooks.disposed()) return;
     for (const before of active(captainId).filter(row => row.thread_id && (!itemId || row.id === itemId))) {
       if (hooks.disposed() || !hooks.captain(captainId)) return;
       try {

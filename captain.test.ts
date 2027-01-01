@@ -90,7 +90,7 @@ async function crewHost(settings: Record<string, unknown> = {}) {
   await plugin(bb);
   const emit = (event: string, threadId: string, more: object = {}) => host.behavior.emitThreadEvent(event as "thread.active", { thread: find(threadId), ...more } as never);
   const api = {
-    threads, spawns, sends, pulls, said, fail, hook, emit, find, write, snapshot,
+    threads, spawns, sends, pulls, said, fail, hook, emit, find, write, snapshot, logs: harness.inspection.logEntries,
     db: () => live.storage.database(),
     rpc: <T = Record<string, unknown>>(method: string, input: object = {}) => host.behavior.callRpc(method as never, input as never) as Promise<T>,
     tool: async (threadId: string, name: string, input: unknown = {}) => JSON.parse(await host.behavior.callAgentTool(`treelanes_${name}`, input, { threadId, projectId: "home" }) as string),
@@ -320,6 +320,22 @@ describe("the start of Crew items", () => {
 });
 
 describe("what wakes the Captain", () => {
+  it("leaves retries to the new plugin after a reload", async () => {
+    const t = await withCaptain();
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    t.fail.spawn = "refused";
+    await t.start(loose("one"));
+    t.write(t.captain, "Check the export.");
+    t.find(t.captain).status = "error";
+    await t.emit("thread.failed", t.captain);
+    await t.reload();
+    await vi.advanceTimersByTimeAsync(32_000);
+    expect(t.logs.filter(row => row.level === "warn" || row.level === "error")).toEqual([]);
+    t.fail.spawn = "";
+    t.later(); await t.reconcile();
+    expect(await t.states()).toEqual({ one: "working" });
+  });
+
   it("finds a deleted Crew thread or Captain on the next pass if bb missed the event", async () => {
     const t = await withCaptain();
     await t.start(loose("one"));

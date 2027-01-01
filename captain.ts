@@ -198,8 +198,9 @@ export function createCaptains(bb: BbPluginApi, db: Db, hooks: Pick<RequestHooks
     return running;
   }
   async function tickOnce(id: number) {
+    if (hooks.disposed()) return;
     const row = captain(id);
-    if (!row || hooks.disposed()) return;
+    if (!row) return;
     const thread = await bb.sdk.threads.get({ threadId: row.thread_id! }).catch(error => { if (isGone(error)) return null; throw error; });
     if (!thread || thread.archivedAt || thread.deletedAt) return end(row);
     if (thread.status === "error") { if (!row.paused) await recoverTurn(row, thread); }
