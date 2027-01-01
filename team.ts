@@ -442,6 +442,8 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
         .run(team.id, from, JSON.stringify(to), text, replyTo ?? null, Date.now()).lastInsertRowid);
       const add = db.prepare("INSERT INTO team_deliveries(message_id, team_id, recipient, next_attempt_at) VALUES (?, ?, ?, ?)");
       for (const recipient of recipients) add.run(id, team.id, recipient, notBefore);
+      // An immediate message takes the waiting finishes with it. Keep the delay of a failed send.
+      if (!notBefore && recipients.includes(CAPTAIN)) db.prepare("UPDATE team_deliveries SET next_attempt_at = 0 WHERE team_id = ? AND recipient = ? AND status = 'waiting' AND attempts = 0").run(team.id, CAPTAIN);
       return id;
     })();
   }
@@ -491,7 +493,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   const deliveries = new Map<string, Promise<void>>();
   /** Sends each reader its waiting messages as one input. One send per reader runs at a time, so a burst wakes it once. */
   async function deliver(team: TeamRow, force = false) {
-    if (hooks.disposed() || !isCurrent(team) || hooks.step(team.environment_id)?.paused) return;
+    if (hooks.disposed() || hooks.step(team.environment_id)?.paused) return;
     // After a failed send the reader's messages wait together, so they keep their order.
     const readers = db.prepare(`SELECT recipient FROM team_deliveries WHERE team_id = ? AND status IN ('waiting', 'held')
       GROUP BY recipient HAVING MAX(next_attempt_at) <= ?`).all(team.id, force ? Number.MAX_SAFE_INTEGER : Date.now()) as { recipient: string }[];
@@ -534,6 +536,8 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     const member = membersOf(team).find(row => row.name === recipient);
     const step = hooks.step(team.environment_id);
     const captain = recipient === CAPTAIN && !member ? hooks.captain(team.environment_id) : null;
+    // The Captain belongs to the card and can still receive a message after this step ends.
+    if (!captain && !isCurrent(team)) return;
     const threadId = recipient === LEAD ? step?.ownerThreadId : recipient === ORCHESTRATOR ? hooks.orchestrator(team.environment_id) : captain?.threadId ?? member?.thread_id;
     const mark = db.prepare("UPDATE team_deliveries SET status = ?, error = ? WHERE message_id = ? AND recipient = ? AND status != 'failed'");
     let rows = db.prepare(`SELECT m.*, d.attempts FROM team_deliveries d JOIN team_messages m ON m.id = d.message_id
@@ -569,7 +573,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
         const now = hooks.captain(team.environment_id);
         if (now?.threadId !== threadId || now.paused) return;
       }
-      if (hooks.disposed() || !isCurrent(team) || hooks.step(team.environment_id)?.paused) return;
+      if (hooks.disposed() || (!captain && !isCurrent(team)) || hooks.step(team.environment_id)?.paused) return;
       const parts: string[] = [];
       let length = 0;
       for (const row of rows) {
@@ -849,6 +853,11 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   // ---- The talk of a Captain. It uses the same saved messages and sends. Each Crew item is a member that only talks.
 
   const captainTeam = (id: string) => current(id)?.team ?? null;
+  /** Include earlier steps with a message for the Captain, even when the card has finished. */
+  const captainTeams = (id: string) => db.prepare(`SELECT t.* FROM teams t WHERE t.environment_id = ? AND
+    (t.stage_updated_at = ? OR EXISTS (SELECT 1 FROM team_deliveries d WHERE d.team_id = t.id
+      AND d.recipient = ? AND d.status IN ('waiting', 'held', 'sending'))) ORDER BY t.id`)
+    .all(id, hooks.step(id)?.stageUpdatedAt ?? null, CAPTAIN) as TeamRow[];
   function openCaptain(id: string, projectId: string, createdAt: number, name: string) {
     db.prepare("INSERT INTO teams(environment_id, project_id, stage_updated_at, stage, title, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(id, projectId, createdAt, CAPTAIN_STAGE, name, createdAt);
   }
@@ -868,8 +877,11 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     const team = captainTeam(id);
     const member = team && membersOf(team).find(row => row.name === name);
     if (member) leave(member);
-    const card = environmentId ? captainTeam(environmentId) : null;
-    if (card) undelivered(card, CAPTAIN, db.prepare("SELECT m.id, m.sender FROM team_deliveries d JOIN team_messages m ON m.id = d.message_id WHERE d.team_id = ? AND d.recipient = ? AND d.status NOT IN ('sent', 'failed')").all(card.id, CAPTAIN) as MessageRow[], "The card left the Crew of its Captain.");
+    if (!environmentId) return;
+    for (const card of captainTeams(environmentId)) {
+      if (membersOf(card).some(member => member.name === CAPTAIN)) continue;
+      undelivered(card, CAPTAIN, db.prepare("SELECT m.id, m.sender FROM team_deliveries d JOIN team_messages m ON m.id = d.message_id WHERE d.team_id = ? AND d.recipient = ? AND d.status NOT IN ('sent', 'failed')").all(card.id, CAPTAIN) as MessageRow[], "The card left the Crew of its Captain.");
+    }
   }
   /** True while a message to this Crew item is on its way. A message that a stop of the user holds is not. */
   const awaited = (id: string, name: string) => db.prepare("SELECT 1 FROM team_deliveries d JOIN teams t ON t.id = d.team_id WHERE t.environment_id = ? AND d.recipient = ? AND d.status IN ('waiting', 'sending')").get(id, name) !== undefined;
@@ -882,11 +894,10 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     const now = Date.now();
     const at = !groupMs ? 0 : due > now ? due : now + groupMs;
     const message = post(team, from, [CAPTAIN], [CAPTAIN], text, undefined, at);
-    if (!at) db.prepare(`UPDATE team_deliveries SET next_attempt_at = 0 WHERE ${open}`).run(team.id, CAPTAIN);
     later(team, Math.max(0, at - now));
     return message;
   }
-  async function deliverCaptain(id: string) { const team = captainTeam(id); if (team) await deliver(team); }
+  async function deliverCaptain(id: string) { for (const team of captainTeams(id)) await deliver(team); }
 
   /** An accepted setup, Plan Recovery and a corrected choice restart the same step. Its team goes on. */
   const follow = (environmentId: string, from: number, to: number) => db.prepare("UPDATE OR IGNORE teams SET stage_updated_at = ?, planned_at = NULL WHERE environment_id = ? AND stage_updated_at = ?").run(to, environmentId, from);

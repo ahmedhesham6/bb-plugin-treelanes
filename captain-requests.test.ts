@@ -375,6 +375,15 @@ describe("an open merge request while the user waits", () => {
     expect(t.told).toHaveLength(1);
   });
 
+  it("withdraws a request if the pull request became a draft before the press", async () => {
+    const t = requests();
+    const asked = await t.api.requestMerge(1, ITEM);
+    t.github.row = pullRequest({ state: "draft" });
+    expect(await t.press(asked)).toMatchObject({ accepted: false, request: { status: "withdrawn", note: expect.stringContaining("draft") } });
+    expect(t.merges).toEqual([]);
+    expect(t.told).toEqual([{ from: "board", text: expect.stringContaining("draft") }]);
+  });
+
   it("ends when the pull request is closed, and the Captain hears it", async () => {
     const t = requests();
     await t.api.requestMerge(1, ITEM);

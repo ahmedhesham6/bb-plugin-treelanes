@@ -141,7 +141,8 @@ export function createCaptainRequests(bb: BbPluginApi, db: Db, hooks: {
 
   async function requestMerge(captainId: number, itemId: number, body = "") {
     const own = () => { const item = hooks.item(itemId); if (item?.captainId !== captainId) throw new Error("This item is not in the Crew."); return item; };
-    const { name, environmentId } = own();
+    const { name, environmentId, kind } = own();
+    if (kind !== "card") throw new Error("Only a Worktree Card can have a merge request.");
     const now: Look = environmentId ? await look(environmentId) : { state: "absent" };
     const find = () => db.prepare("SELECT * FROM captain_requests WHERE crew_id = ? AND kind = 'merge' AND status IN ('open', 'merging')").get(itemId) as RequestRow | undefined;
     const before = find();
@@ -184,9 +185,10 @@ export function createCaptainRequests(bb: BbPluginApi, db: Db, hooks: {
       return true;
     }
     if (now.state === "merged") { await endMerged(row, environmentId, pullRequest, claim); return true; }
-    if (now.state === "closed") {
-      save("status = 'withdrawn', ended_at = ?, note = ?", [Date.now(), `Pull request #${pullRequest.number} was closed without a merge.`],
-        () => `Pull request #${pullRequest.number} of ${nameOf(row)} was closed without a merge. Merge request #${row.id} ended.`);
+    if (now.state !== "open") {
+      const reason = now.state === "draft" ? "is a draft" : "was closed without a merge";
+      save("status = 'withdrawn', ended_at = ?, note = ?", [Date.now(), `Pull request #${pullRequest.number} ${reason}.`],
+        () => `Pull request #${pullRequest.number} of ${nameOf(row)} ${reason}. Merge request #${row.id} ended.`);
       return true;
     }
     const next = JSON.stringify(pullRequest);

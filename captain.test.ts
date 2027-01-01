@@ -320,6 +320,26 @@ describe("the start of Crew items", () => {
 });
 
 describe("what wakes the Captain", () => {
+  it("finds a deleted Crew thread or Captain on the next pass if bb missed the event", async () => {
+    const t = await withCaptain();
+    await t.start(loose("one"));
+    t.threads.splice(t.threads.indexOf(t.started("Look at one")), 1);
+    await t.reconcile();
+    expect(await t.states()).toEqual({ one: "failed" });
+    t.threads.splice(t.threads.indexOf(t.find(t.captain)), 1);
+    await t.reconcile();
+    expect(await t.view()).toBeNull();
+  });
+
+  it("delivers a Crew question at once with any finishes that wait", async () => {
+    const t = await withCaptain();
+    await t.start(loose("one"), loose("two"));
+    await t.idle(t.started("Look at one").id, "One is done.");
+    expect(t.sentTo(t.captain)).toEqual([]);
+    await t.tool(t.started("Look at two").id, "message", { to: ["captain"], text: "Which date?" });
+    expect(t.sentTo(t.captain)).toEqual([expect.stringMatching(/One is done\.[\s\S]*Which date\?/)]);
+  });
+
   it("hears ordinary finishes together, and a failure at once with what waited", async () => {
     const t = await withCaptain();
     await t.start(loose("one"), loose("two"), loose("three"));
@@ -398,6 +418,39 @@ describe("what wakes the Captain", () => {
 });
 
 describe("a Crew card", () => {
+  it("cannot ask to merge a pull request from the checkout of a Loose thread", async () => {
+    const t = await withCaptain();
+    await t.start(loose("prices"));
+    t.pulls[t.started("Look at prices").environmentId!] = pull(41);
+    await expect(t.act({ action: "request_merge", item: "prices" })).rejects.toThrow(/Worktree Card/);
+    expect((await t.view()).requests).toEqual([]);
+  });
+
+  it.each(["resume", "release"])("keeps a Lead's message with its Captain across a change of step and %s", async change => {
+    const t = await withCaptain();
+    const builder = await designCard(t, "export");
+    const env = builder.environmentId!;
+    t.threads.push({ ...builder, id: "lead", title: "Lead" });
+    setCard(t, env, "tdd", "lead");
+    await t.rpc("updateCaptain", { captainId: 1, paused: true });
+    await t.tool("lead", "message", { to: ["captain"], text: "My report." });
+    expect(t.sentTo(t.captain)).toEqual([]);
+    setCard(t, env, "pr", builder.id);
+    await t.reload();
+    if (change === "release") {
+      await t.act({ action: "release", item: "export" });
+      const { threadId } = await t.rpc<{ threadId: string }>("createCaptain", { name: "Second", purpose: "Exports", projectId: "home" });
+      await t.tool(threadId, "captain", { do: { action: "take", name: "export", threadId: builder.id } });
+      await t.reconcile();
+      expect(t.sentTo(threadId).join()).not.toContain("My report.");
+      expect((await t.talk()).entries).toContainEqual(expect.objectContaining({ text: "My report.", failedFor: ["captain"] }));
+    } else {
+      await t.rpc("updateCaptain", { captainId: 1, paused: false });
+      await t.reconcile();
+      expect(t.sentTo(t.captain)).toEqual([expect.stringContaining("My report.")]);
+    }
+  });
+
   it("runs as a swarm, gets its design accepted by the Captain, and its lead and the Captain write to each other", async () => {
     const t = await withCaptain();
     await t.act({ action: "write", document: "crewRules", text: "Use plain words.", revision: 0 });

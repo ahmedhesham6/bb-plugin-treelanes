@@ -274,7 +274,7 @@ press Merge
       new commit                              → merges nothing, asks again with it
       another pull request on the branch      → this request ends, a new one asks
       already merged                          → the request ends, the card goes to Done
-      closed                                  → the request ends
+      closed or back in draft                 → the request ends
     merge, then read again
       merged                                  → the request ends, the card goes to Done
       the repository does not allow the method → the next method

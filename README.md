@@ -209,8 +209,9 @@ has three tabs:
 
 **Needs you** shows above the message box of the Captain: one question at a time,
 with options and one recommended answer. A merge request has a Merge button. Only
-you merge: the Captain has no tool and no command for it. When a new commit came
-after the question, the button merges nothing and the card shows the new state.
+you merge. The Captain has no tool or command for it. If the local worktree
+commit changes, the button stops and shows the new commit. Check the pull request
+on GitHub before you merge. The button cannot detect a push from another machine.
 
 <img src="docs/images/captains-sidebar.png" alt="The Captains section of the sidebar: the Captain Platform with three requests for you, and its Crew of six: two work, one is ready to merge, one asks, one is finished and one waits" width="272">
 
