@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { captainActionSchema, captainControlSchema } from "./captain-contract";
 import { shippedSkills } from "./test-workspace";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -16,6 +17,14 @@ describe("shipped skills", () => {
   it("lists exactly the shipped skills in SOURCES.md", () => {
     const listed = [...read("./skills/SOURCES.md").matchAll(/^\| ([a-z][a-z-]*) \|/gm)].map(match => match[1]);
     expect(listed.sort()).toEqual(shippedSkills);
+  });
+
+  it("gives a Captain valid JSON for each action", () => {
+    const text = read("./skills/delivery/references/captain.md");
+    const examples = [...text.matchAll(/```json\n([\s\S]*?)```|`(\{"action"[^`]*\})`/g)].map(match => JSON.parse(match[1] ?? match[2]!) as { action: string });
+    const schemas = [...captainActionSchema.options, ...captainControlSchema.options];
+    for (const example of examples) expect(schemas.find(schema => schema.shape.action.value === example.action)?.safeParse(example).error, JSON.stringify(example)).toBeUndefined();
+    expect([...new Set(examples.map(example => example.action))].sort()).toEqual(schemas.map(schema => schema.shape.action.value).sort());
   });
 
   it("syncs sources, skips plugin-owned skills and leaves copies intact if a source is missing", () => {

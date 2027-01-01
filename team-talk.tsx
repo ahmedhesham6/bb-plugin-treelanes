@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Markdown } from "@get-bb/plugin-sdk/app";
 import { ALL, BOARD, LEAD, ORCHESTRATOR, USER, type NewMessage, type TeamMemberView, type TeamMessageView } from "./team-contract";
 import { Button } from "./components/ui/button";
@@ -7,8 +7,7 @@ import { COARSE_POINTER_TEXT_BASE_CLASS } from "./components/ui/coarse-pointer-s
 import { cn } from "./lib/utils";
 import { stateClass } from "./status-mark";
 
-const LONG_TEXT = 1500;
-const LONG_LINES = 24;
+export const isLong = (text: string) => text.length > 1500 || text.split("\n").length > 24;
 /** A reader this near the end follows new messages. */
 const NEAR_END = 48;
 
@@ -46,9 +45,9 @@ function clock(at: number): string {
   return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
 }
 
-const quietButton = "min-h-7 rounded px-1 pointer-coarse:min-h-10 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+export const quietButton = "min-h-7 rounded px-1 pointer-coarse:min-h-10 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 /** Messages from one writer to the same readers within this time read as one. */
-const SAME_TALK_MS = 5 * 60_000;
+export const SAME_TALK_MS = 5 * 60_000;
 const follows = (before: TeamMessageView | undefined, message: TeamMessageView) => before !== undefined && !message.replyTo
   && before.from === message.from && before.to.join() === message.to.join() && message.at - before.at < SAME_TALK_MS;
 
@@ -59,7 +58,7 @@ const Message = memo(function Message({ message, quote, joined, onReply }: {
   onReply: ((message: TeamMessageView) => void) | null;
 }) {
   const [open, setOpen] = useState(false);
-  const long = message.text.length > LONG_TEXT || message.text.split("\n").length > LONG_LINES;
+  const long = isLong(message.text);
   return (
     <li data-message={message.id} className={cn("group/message relative flex gap-2.5 px-3 hover:bg-state-hover", joined ? "pt-1" : "pt-3", "pb-1", message.from === USER && "bg-muted/40")}>
       {joined ? <span className="w-7 shrink-0" aria-hidden="true" /> : <PersonMark name={message.from} />}
@@ -87,17 +86,20 @@ const Message = memo(function Message({ message, quote, joined, onReply }: {
 }, (before, after) => before.message.id === after.message.id && before.quote === after.quote && before.joined === after.joined && before.onReply === after.onReply
   && before.message.waitingFor.join() === after.message.waitingFor.join() && before.message.failedFor.join() === after.message.failedFor.join());
 
-/** The messages. It follows the end only while the reader is there; otherwise the text the reader sees stays in place. */
-export function MessageList({ messages, hasOlder, shown, jump, onOlder, onReply, empty }: {
-  messages: TeamMessageView[]; hasOlder: boolean; shown: boolean;
+/** A log that follows its end only while the reader is there; otherwise the text the reader sees stays in place. Each item draws one [data-message]. */
+export function ScrollLog<Item extends { id: string | number }>({ items, isOwn, label, hasOlder, shown, jump, onOlder, empty, children }: {
+  items: Item[];
+  /** The user wrote it, so it is not new to them. */
+  isOwn(item: Item): boolean;
+  label: string; hasOlder: boolean; shown: boolean;
   /** A new value moves the reader to the end. */
   jump: number;
-  onOlder(): Promise<void>; onReply: ((message: TeamMessageView) => void) | null; empty: string;
+  onOlder(): Promise<void>; empty: string; children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const place = useRef<{ atEnd: boolean; id: string | null; offset: number }>({ atEnd: true, id: null, offset: 0 });
   const [older, setOlder] = useState<"idle" | "loading" | string>("idle");
-  const last = messages.at(-1)?.id ?? 0;
+  const last = items.at(-1)?.id ?? null;
   const [seen, setSeen] = useState(last);
   const jumped = useRef(jump);
 
@@ -125,7 +127,7 @@ export function MessageList({ messages, hasOlder, shown, jump, onOlder, onReply,
     if (!shown) return;
     restore();
     if (place.current.atEnd) setSeen(last);
-  }, [messages, last, shown, jump, restore]);
+  }, [items, last, shown, jump, restore]);
   // The phone keyboard and the growing composer make this box smaller.
   useLayoutEffect(() => {
     if (!box.current || typeof ResizeObserver === "undefined") return;
@@ -134,8 +136,8 @@ export function MessageList({ messages, hasOlder, shown, jump, onOlder, onReply,
     return () => observer.disconnect();
   }, [restore]);
 
-  const quotes = useMemo(() => new Map(messages.map(message => [message.id, `${personName(message.from)}: ${message.text.slice(0, 160).replace(/\s+/g, " ")}`])), [messages]);
-  const unseen = messages.filter(message => message.id > seen && message.from !== USER).length;
+  const seenAt = items.findIndex(item => item.id === seen);
+  const unseen = seenAt < 0 ? 0 : items.slice(seenAt + 1).filter(item => !isOwn(item)).length;
 
   async function loadOlder() {
     remember();
@@ -147,21 +149,31 @@ export function MessageList({ messages, hasOlder, shown, jump, onOlder, onReply,
 
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={box} onScroll={remember} data-testid="team-messages" tabIndex={0} role="log" aria-label="Team messages"
+      <div ref={box} onScroll={remember} data-testid="team-messages" tabIndex={0} role="log" aria-label={label}
         className="h-full overflow-y-auto overscroll-contain [overflow-anchor:none] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring">
         {hasOlder ? <div className="p-2 text-center">
           <Button variant="ghost" size="sm" disabled={older === "loading"} onClick={() => void loadOlder()}>{older === "loading" ? "Loading…" : "Load older messages"}</Button>
           {older !== "idle" && older !== "loading" ? <p role="alert" className="text-xs text-destructive">{older}</p> : null}
         </div> : null}
-        {messages.length ? <ol className="pb-3">{messages.map((message, index) => <Message key={message.id} message={message} joined={follows(messages[index - 1], message)} onReply={onReply}
-          quote={message.replyTo ? quotes.get(message.replyTo) ?? null : null} />)}</ol>
-          : <p className="p-6 text-center text-sm text-muted-foreground">{empty}</p>}
+        {items.length ? <ol className="pb-3">{children}</ol> : <p className="p-6 text-center text-sm text-muted-foreground">{empty}</p>}
       </div>
       {unseen ? <Button size="sm" className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full shadow-md" onClick={() => { place.current.atEnd = true; restore(); setSeen(last); }}>
         {unseen} new {unseen === 1 ? "message" : "messages"}<Icon name="ChevronDown" aria-hidden="true" />
       </Button> : null}
     </div>
   );
+}
+
+const fromUser = (message: TeamMessageView) => message.from === USER;
+/** The messages of a team. */
+export function MessageList({ messages, onReply, ...log }: {
+  messages: TeamMessageView[]; hasOlder: boolean; shown: boolean; jump: number; onOlder(): Promise<void>; onReply: ((message: TeamMessageView) => void) | null; empty: string;
+}) {
+  const quotes = useMemo(() => new Map(messages.map(message => [message.id, `${personName(message.from)}: ${message.text.slice(0, 160).replace(/\s+/g, " ")}`])), [messages]);
+  return <ScrollLog {...log} items={messages} isOwn={fromUser} label="Team messages">
+    {messages.map((message, index) => <Message key={message.id} message={message} joined={follows(messages[index - 1], message)} onReply={onReply}
+      quote={message.replyTo ? quotes.get(message.replyTo) ?? null : null} />)}
+  </ScrollLog>;
 }
 
 type Recipient = { name: string; detail: string };

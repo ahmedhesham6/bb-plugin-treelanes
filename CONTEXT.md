@@ -50,7 +50,7 @@ _Avoid_: GitHub Actions artifact
 **Setup Step**: One worker assignment with a stable ID, Worktree Stage, instructions, checks, and execution choices. Several Setup Steps can use the same Worktree Stage.
 
 **Team**: The Team Members of one Setup Step and its lead, who work at the same time, each with one responsibility, and write to each other directly. It ends with its step. Its talk stays readable.
-_Avoid_: crew
+_Avoid_: crew, which belongs to a Captain
 
 **Mode**: How the board does one Saved Task: **Workflow**, the template steps of its task kind with one worker each, or **Swarm**, one Setup Step named `work` whose Lead decides the Team and the order. The setting gives it to each new task; the user can choose another one for one task. A task keeps its mode when the setting changes.
 
@@ -59,6 +59,24 @@ _Avoid_: crew
 **Lead**: The Stage Owner of a step that has a Team. It submits the Completion Receipt. Messages between members do not pass through it.
 
 **Team Member**: A thread in a Team, on any harness and model. The plan, the user, the lead or another member can start it or let an existing thread join, and it can leave while the step runs. An idle member costs nothing.
+
+**Captain**: A role of one bb thread in its home project. It directs a Crew for the user toward a purpose that the user gave. It writes no code, runs no Setup Step and never merges. A project can have many Captains.
+_Avoid_: orchestrator, which directs one Worktree Card; lead, which directs one Team
+
+**Crew**: The Crew items of one Captain. An item is in one Crew at a time. A Crew lasts as long as its Captain; a Team ends with its Setup Step. The sidebar shows the Captain in place of the threads of its Crew, except one that is pinned or that a search finds.
+
+**Crew item**: One Worktree Card or Loose thread that a Captain started or took in. It has a name that is unique in its Crew, and it can need other items to finish first. At most three run at once, unless the user changes the limit; an item that waits for the user's merge does not count.
+
+**Loose thread**: A Crew item that is a thread without a Worktree Card, for example for research or a review. It changes no code.
+
+**Captain request**: What a Captain or the board saved for the user in Needs you: a question, a merge request, or a problem. The first answer, dismissal or withdrawal counts. Only the Merge button of a merge request merges.
+
+**Plan** (of a Captain): The text in which a Captain keeps its goal, its next work and its decisions. The Captain writes it and the user reads it.
+_Avoid_: Task Setup, which is the plan of one Saved Task
+
+**Captain rules**: How the user wants the Captain to work. The user edits them or tells the Captain.
+
+**Crew rules**: What each worker in the Crew must follow. Workers get them in their first prompt and in fresh context.
 
 **Shared Task**: One piece of a Team's work that a member creates, claims or gives to another. It can wait for other Shared Tasks. It is not a Saved Task.
 

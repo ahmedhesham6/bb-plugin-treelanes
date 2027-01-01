@@ -6,6 +6,8 @@ export const LEAD = "lead";
 export const USER = "user";
 export const ALL = "all";
 export const ORCHESTRATOR = "orchestrator";
+/** The Captain whose Crew has this card. */
+export const CAPTAIN = "captain";
 /** The sender of notices that no member wrote, such as a task that became ready. */
 export const BOARD = "board";
 const RESERVED = [LEAD, USER, ALL, ORCHESTRATOR, BOARD];

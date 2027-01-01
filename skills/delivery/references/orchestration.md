@@ -1,6 +1,6 @@
 # Task orchestration
 
-The thread the user starts is the task orchestrator. It handles Design first, then keeps the setup and recovery role. Do not spawn another orchestrator. Read the assignment type. Guide existing children; leave product edits to them. The board owns dispatch and card moves.
+The thread the user starts is the task orchestrator. It handles Design first, then keeps the setup and recovery role. Do not spawn another orchestrator. Read the assignment type. Guide existing children; leave product edits to them. The board owns dispatch and card moves. When fresh context has `captain`, the Captain answers in Design in place of the user: read [captain](captain.md), In a Crew.
 
 Before planning coding work or a repair, read `/ponytail`. Apply it to the whole plan and pass its current level or explicit stop to the children.
 

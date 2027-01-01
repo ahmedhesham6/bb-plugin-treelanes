@@ -6,6 +6,8 @@ const MAX_SKILLS = 8;
 const MAX_REASON_LENGTH = 1_024;
 const MAX_FILE_PATH_LENGTH = 4_096;
 
+export const MODES = ["workflow", "swarm"] as const;
+export type Mode = (typeof MODES)[number];
 export const REASONING_LEVELS = [
   "high",
   "low",

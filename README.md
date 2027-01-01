@@ -36,6 +36,9 @@ worktrees.
 - **Teams on a step.** A step can have a team, from two agents to tens, on any
   harness and model. The members write to each other directly and share tasks.
   You read and join their talk in the card's [Team tab](#teams).
+- **Captains for long work.** A [Captain](#captains) is an agent that you give a
+  purpose. It starts and follows a Crew of cards and threads, and brings you only
+  the questions and the merges that need you.
 - **A sidebar for worktrees.** Each worktree shows as one main thread, with its
   other threads below it.
 - **Recovery after failures.** The board saves each step, retries a failed turn
@@ -180,6 +183,56 @@ name each have their own worker and receipt, and the card waits for all of them.
 Members share the card's worktree and its files. The rules are in
 [docs/delivery.md](docs/delivery.md#teams).
 
+## Captains
+
+A Captain is a long-lived agent thread in one project. You give it a name and a
+purpose. It starts a Crew for that purpose: a Worktree Card for each code change,
+and loose threads for research or a review, also in your other projects. It talks
+with the lead of each card, keeps a plan, and wakes when an item finishes, fails,
+asks something or is ready to merge.
+
+<img src="docs/images/captain.png" alt="The thread of the Captain Platform: its chat, a question in the Needs you card above the message box, and the Overview tab with what needs you, what is in progress, what waits, the pull requests and the threads" width="800">
+
+Select **New Captain** on the board to create one, or choose **Turn into a
+Captain** in the actions of a thread that you have. The right pane of a Captain's
+thread has three tabs:
+
+- **Overview**: what needs you, what runs against the limit, what waits, the pull
+  requests, the threads and what is finished. Select an item to open its thread
+  beside the Captain, where bb can split the view.
+- **Talk**: the messages of the Captain and its Crew, with a short line when items
+  finish, and your answers.
+- **Plan and rules**: the plan of the Captain, the rules for the Captain, and the
+  rules for each worker in its Crew. You edit the rules here, or tell the Captain.
+
+<img src="docs/images/needs-you.png" alt="The Needs you card above the message box: a question with three options, the first one recommended, and a field for your own answer" width="640">
+
+**Needs you** shows above the message box of the Captain: one question at a time,
+with options and one recommended answer. A merge request has a Merge button. Only
+you merge. The Captain has no tool or command for it. If the local worktree
+commit changes, the button stops and shows the new commit. Check the pull request
+on GitHub before you merge. The button cannot detect a push from another machine.
+
+<img src="docs/images/captains-sidebar.png" alt="The Captains section of the sidebar. Three pinned Captains are tiles: Support is paused, Mobile works, and Platform works and has a dot, because it needs you. Two rows are below them: Docs is idle, and Growth has one request, Pick the welcome email" width="272">
+
+Captains show first in the sidebar. A pinned Captain is a tile, and a dot on it
+says that it needs you. Each other Captain is a row with the count of what needs
+you and its oldest request, or what it does now. Its Crew is in the Overview, so
+the list hides the threads of the Crew unless you pin one or a search finds it.
+They return to the list when they leave the Crew or the Captain ends.
+
+- **Limit**: at most three items run at once. You can change the number for each
+  Captain. An item that waits for your merge does not count.
+- **Designs**: the Captain accepts the design of a card when its purpose, plan and
+  rules cover the choices. It sends you only the open ones. A rule can keep every
+  design for you.
+- **Mode**: its cards run as a swarm unless you or a rule say Workflow. Cards that
+  you start yourself do not change.
+- **Pause Captain** in its menu stops new starts and wakes; items that run go on.
+  **Turn back into a thread** ends the Captain; its thread and its Crew stay.
+
+The rules are in [docs/delivery.md](docs/delivery.md#captains).
+
 ## Sidebar
 
 <img src="docs/images/sidebar.png" alt="The Treelanes sidebar: a main thread, its Setup Step threads below it, and the nine members of a team below their lead" width="272">
@@ -277,6 +330,7 @@ bb treelanes health [project-id]             # stuck starts, blockers, stale evi
 bb treelanes pause [environment-id]          # stop automatic work for a worktree
 bb treelanes resume [environment-id]
 bb treelanes settle <thread-id ...>         # put finished threads in Settled
+bb treelanes captain '{"action":"create","name":"Export","purpose":"..."}' # start a Captain
 ```
 
 Agents use the delivery commands that [docs/delivery.md](docs/delivery.md)

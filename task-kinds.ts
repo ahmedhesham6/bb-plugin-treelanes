@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { PLUGIN_ID } from "./plugin-id";
 import type { SetupPlan, SetupStep } from "./setup-plan";
+import { MODES, type Mode } from "./step-execution";
 
 export const TASK_KINDS = ["feature", "bug-fix", "refactor", "perf"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 /** How the board does a task: the fixed steps of its kind, or one step whose lead forms its own team. A task without a mode is a workflow task. */
-export const MODES = ["workflow", "swarm"] as const;
-export type Mode = (typeof MODES)[number];
+export { MODES, type Mode };
 export type KindTask = { kind?: TaskKind; mode?: Mode; deliveryTarget?: "pr" | "local" };
 type TemplateStep = Pick<SetupStep, "id" | "stage" | "title" | "instructions" | "checks"> & { skills: string[] };
 

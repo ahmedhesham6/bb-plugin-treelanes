@@ -63,6 +63,62 @@ export interface ThreadCardProps {
 export const rowIndent = (depth: number) =>
   `${1.25 + 0.75 * (Math.min(depth, 5) - 1)}rem`;
 
+/** The link that covers a row: it opens the thread, and it drags the row. */
+export function RowLink({
+  thread,
+  title,
+  isActive,
+  splitProps,
+  onSelect,
+  onNavigate,
+  onDragStart,
+  onDragEnd,
+}: Pick<ThreadCardProps, "thread" | "isActive" | "onSelect" | "onNavigate" | "onDragStart" | "onDragEnd"> & {
+  title: string;
+  splitProps: ReturnType<typeof useSplit>["splitProps"];
+}) {
+  const dragged = useRef(false);
+  const navigate = useBbNavigate();
+  const open = (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    if (dragged.current) {
+      dragged.current = false;
+      return;
+    }
+    onSelect?.();
+    navigate.toThread(thread.id, { split: event.metaKey || event.ctrlKey });
+    onNavigate();
+  };
+  return (
+    <a
+      {...splitProps}
+      draggable
+      data-sidebar-thread-shortcut-target=""
+      data-sidebar-thread-id={thread.id}
+      href="#"
+      aria-label={title}
+      aria-current={isActive ? "page" : undefined}
+      title={title}
+      onPointerDown={(event) => {
+        dragged.current = false;
+        if (event.shiftKey) splitProps.onPointerDown?.(event);
+      }}
+      onDragStart={(event) => {
+        if (event.shiftKey) {
+          event.preventDefault();
+          return;
+        }
+        dragged.current = true;
+        event.dataTransfer.setDragImage(event.currentTarget.parentElement!, 20, 20);
+        onDragStart(event);
+      }}
+      onDragEnd={onDragEnd}
+      onClick={open}
+      className="absolute inset-0 cursor-pointer rounded-lg active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    />
+  );
+}
+
 export function ThreadCard(props: ThreadCardProps) {
   const {
     thread,
@@ -90,22 +146,10 @@ export function ThreadCard(props: ThreadCardProps) {
     onRestore,
   } = props;
   const compact = depth > 0;
-  const dragged = useRef(false);
-  const navigate = useBbNavigate();
   const { splitProps, layout } = useSplit(thread.id);
   const title = threadDisplayTitle(thread);
   const regenerate = useRegenerateTitle(thread.id);
   const [menuOpen, setMenuOpen] = useState(false);
-  const open = (event: MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault();
-    if (dragged.current) {
-      dragged.current = false;
-      return;
-    }
-    onSelect?.();
-    navigate.toThread(thread.id, { split: event.metaKey || event.ctrlKey });
-    onNavigate();
-  };
   const park = canPark && shelf === "active";
   const tomorrow = resolveSnoozePresets(new Date()).find(
     (p) => p.id === "tomorrow",
@@ -215,35 +259,15 @@ export function ThreadCard(props: ThreadCardProps) {
               className="pointer-events-none absolute inset-y-3 left-0 w-0.5 rounded-full bg-sidebar-primary"
             />
           )}
-          <a
-            {...splitProps}
-            draggable
-            data-sidebar-thread-shortcut-target=""
-            data-sidebar-thread-id={thread.id}
-            href="#"
-            aria-label={title}
-            aria-current={isActive ? "page" : undefined}
+          <RowLink
+            thread={thread}
             title={title}
-            onPointerDown={(event) => {
-              dragged.current = false;
-              if (event.shiftKey) splitProps.onPointerDown?.(event);
-            }}
-            onDragStart={(event) => {
-              if (event.shiftKey) {
-                event.preventDefault();
-                return;
-              }
-              dragged.current = true;
-              event.dataTransfer.setDragImage(
-                event.currentTarget.parentElement!,
-                20,
-                20,
-              );
-              onDragStart(event);
-            }}
+            isActive={isActive}
+            splitProps={splitProps}
+            onSelect={onSelect}
+            onNavigate={onNavigate}
+            onDragStart={onDragStart}
             onDragEnd={onDragEnd}
-            onClick={open}
-            className="absolute inset-0 cursor-pointer rounded-lg active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           {compact ? (
             <>

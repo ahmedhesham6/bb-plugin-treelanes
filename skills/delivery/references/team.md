@@ -34,7 +34,7 @@ In step `work` of a swarm task you are the lead, and there is no plan of steps t
 
 ## Messages
 
-`treelanes_message` takes `to` (member names, a group, `lead`, `user` or `all`) and `text`. It wakes each reader, also an idle one. A busy reader gets it in its running turn. Write what the reader needs to act, and skip thanks and receipts of messages. `user` shows in the card's Team tab.
+`treelanes_message` takes `to` (member names, a group, `lead`, `user` or `all`) and `text`. It wakes each reader, also an idle one. A busy reader gets it in its running turn. Write what the reader needs to act, and skip thanks and receipts of messages. `user` shows in the card's Team tab. When fresh context has `captain`, `to` also takes `captain`: read [captain](captain.md), In a Crew. `lead`, `user`, `all`, `orchestrator`, `captain` and `board` are never member names.
 
 `waitingFor` in the result names readers who get it later: the card is paused, the user stopped that thread, it has not started yet, or a send failed. Do not send it again; the board tells you if it cannot arrive.
 

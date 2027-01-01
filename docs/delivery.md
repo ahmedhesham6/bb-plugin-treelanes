@@ -182,6 +182,115 @@ rules. Workers learn their part from
 - Plan Recovery keeps the team of the active step. Every other step change ends
   the team; its talk stays readable.
 
+## Captains
+
+A Captain directs a Crew of Worktree Cards and loose threads for the user.
+`captain-contract.ts` holds the schemas, `captain.ts` the Captains,
+`captain-crew.ts` the Crew and `captain-requests.ts` what Needs you shows.
+Agents learn their part from
+[references/captain.md](../skills/delivery/references/captain.md).
+
+- A Captain changes none of the rules for a card. The board still dispatches the
+  steps and moves the card. A card in no Crew gets the same prompts and the same
+  steps as before.
+- A Captain owns no Setup Step: the board refuses its deliveries, receipts and
+  card moves. A thread that works on a card now cannot become a Captain.
+- The limit, the pause and the purpose belong to the user. So `create`, `become`,
+  `set` and `end` fail from the thread of a Captain.
+- In Design, a Captain can accept the design of a Crew card. The card's history
+  and the Crew item record the source. The Design receipt still comes from the
+  orchestrator.
+- A card that a Captain started runs as a swarm, unless the Captain chose
+  Workflow for it. The Mode setting applies to all other cards.
+- `captain` is a reserved name in the team of each card, as `orchestrator` is.
+  The workers of a card in no Crew cannot write to it.
+- A Captain cannot be a Team Member, and the team tools do not open its talk.
+
+### Crew items
+
+| State | Meaning | Takes a place |
+| --- | --- | --- |
+| planned | Waits for a place, for the items that it needs, or for a resume. | no |
+| starting, working | The board starts its thread, or a turn or step runs. | yes |
+| asking | Waits for an answer from the Captain or the user. | yes |
+| ready | Its pull request waits for the user's merge. | no |
+| finished, merged | Its turn or local task ended, or its pull request is merged. | no |
+| failed, stopped | It cannot go on, or the user stopped it. | no |
+
+- **Start**: one SQL statement claims an item and checks the limit, the pause and
+  the end of the Captain. So a tool call, the CLI, the schedule and a reload
+  cannot start an item twice or go over the limit. Each start thread has a unique
+  title, and the board looks for that thread before a new attempt. Until that
+  look succeeds the item keeps its place. After three attempts, at least 30
+  seconds apart, the item has failed and Needs you shows why.
+- **Message to an item that ended**: it works again, so it takes a place. At the
+  limit, or while the Captain is paused, the board refuses the message.
+- **Failed turn**: a loose thread and the Captain get the Same-thread Retry, as
+  other workers do. A problem of the Captain itself then shows in Needs you.
+- **Deleted or archived**: an item whose thread is gone before it finished has
+  failed. When the Captain's own thread is archived or deleted, the Captain
+  ends.
+- **Pull request**: a failed read shows as unknown. It is never "no pull request"
+  and never "merged".
+
+### What a Captain hears
+
+- The board saves each new state of an item together with its message to the
+  Captain, so a restart loses none. The message goes out through the same saved
+  deliveries as the talk of a [team](#teams).
+- "finished", "ready" and "merged" wait up to 20 seconds for others, and then wake
+  the Captain once. "failed", "stopped" and "asking" go out at once and take the
+  waiting ones along.
+- The message has what the user wrote in the thread of the item since the last
+  news. The same news comes once, also when a thread of the card wakes for a
+  moment or only answers the Captain. Each question of bb in a thread is news.
+- A send to a Captain is tried again until it arrives, with a pause that grows to
+  five minutes. A member of a team gets five attempts.
+- While a Captain is paused or stopped, its messages wait. A pause also stops new
+  starts. Items that run go on.
+- When a Captain ends, its thread stays. Its items leave the Crew and go on for
+  the user, its open requests are withdrawn, and a message that did not arrive
+  goes back to its sender as failed.
+
+### Needs you
+
+- A request is saved before it shows. The first answer, dismissal or withdrawal
+  counts on every screen; a later one gets the result that counts. The answer and
+  the message about it share one transaction.
+- The plan, the Captain rules and the Crew rules each have a revision. A save
+  that names an older one changes nothing and returns the newer text.
+- A question or approval of bb in a Crew thread also shows there. The user answers
+  it in that thread.
+- Only `mergeCaptainRequest`, the RPC behind the Merge button, merges. No agent
+  tool and no CLI command calls it.
+
+```text
+press Merge
+  another press runs                          → merges nothing, returns the state
+  the screen shows an older commit or number  → merges nothing, shows the new state
+  for each of merge, squash, rebase
+    read the pull request and the head commit of the worktree
+      a read fails                            → merges nothing, says why
+      new commit                              → merges nothing, asks again with it
+      another pull request on the branch      → this request ends, a new one asks
+      already merged                          → the request ends, the card goes to Done
+      closed or back in draft                 → the request ends
+    merge, then read again
+      merged                                  → the request ends, the card goes to Done
+      the repository does not allow the method → the next method
+      anything else                           → stays open with the message of GitHub
+```
+
+- The note of a request can hold the message of GitHub, cut to 1,000 characters.
+  Errors and logs do not: a failed read gives the command that shows the cause.
+- A merge or a close on GitHub ends the request too. The board looks at each pass.
+- A press that a restart cut off holds its request for five minutes at most. Then
+  the request opens again, or ends when the pull request is merged.
+- Accepted risks: `bb--github-pr-status` gives no head commit and takes no
+  expected commit. So the board compares the head commit of the worktree, and it
+  does not see a push from another machine. A push between the last read and the
+  merge can still get in.
+
 ## Start a task
 
 ### Automatic Delivery
