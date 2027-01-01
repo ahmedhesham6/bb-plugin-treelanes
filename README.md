@@ -194,12 +194,12 @@ asks something or is ready to merge.
 <img src="docs/images/captain.png" alt="The thread of the Captain Platform: its chat, a question in the Needs you card above the message box, and the Overview tab with what needs you, what is in progress, what waits, the pull requests and the threads" width="800">
 
 Select **New Captain** on the board to create one, or choose **Turn into a
-Captain** in the actions of a thread that you have. Captains then show first in
-the sidebar, each with its Crew below it. The right pane of a Captain's thread
-has three tabs:
+Captain** in the actions of a thread that you have. The right pane of a Captain's
+thread has three tabs:
 
 - **Overview**: what needs you, what runs against the limit, what waits, the pull
-  requests, the threads and what is finished. Select a row to open its thread.
+  requests, the threads and what is finished. Select a row to open its thread
+  beside the Captain.
 - **Talk**: the messages of the Captain and its Crew, with a short line when items
   finish, and your answers.
 - **Plan and rules**: the plan of the Captain, the rules for the Captain, and the
@@ -213,7 +213,13 @@ you merge. The Captain has no tool or command for it. If the local worktree
 commit changes, the button stops and shows the new commit. Check the pull request
 on GitHub before you merge. The button cannot detect a push from another machine.
 
-<img src="docs/images/captains-sidebar.png" alt="The Captains section of the sidebar: the Captain Platform with three requests for you, and its Crew of six: two work, one is ready to merge, one asks, one is finished and one waits" width="272">
+<img src="docs/images/captains-sidebar.png" alt="The Captains section of the sidebar. Three pinned Captains are tiles: Support is paused, Mobile works, and Platform works and has a dot, because it needs you. Two rows are below them: Docs is idle, and Growth has one request, Pick the welcome email" width="272">
+
+Captains show first in the sidebar. A pinned Captain is a tile, and a dot on it
+says that it needs you. Each other Captain is a row with the count of what needs
+you and its oldest request, or what it does now. The threads of its Crew are in
+its Overview, not in the list. The list shows one again when you pin it, when it
+leaves the Crew, or when its Captain ends.
 
 - **Limit**: at most three items run at once. You can change the number for each
   Captain. An item that waits for your merge does not count.

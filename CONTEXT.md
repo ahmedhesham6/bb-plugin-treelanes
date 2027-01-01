@@ -63,7 +63,7 @@ _Avoid_: crew, which belongs to a Captain
 **Captain**: A role of one bb thread in its home project. It directs a Crew for the user toward a purpose that the user gave. It writes no code, runs no Setup Step and never merges. A project can have many Captains.
 _Avoid_: orchestrator, which directs one Worktree Card; lead, which directs one Team
 
-**Crew**: The Crew items of one Captain. An item is in one Crew at a time. A Crew lasts as long as its Captain; a Team ends with its Setup Step.
+**Crew**: The Crew items of one Captain. An item is in one Crew at a time. A Crew lasts as long as its Captain; a Team ends with its Setup Step. The sidebar shows the Captain in place of the threads of its Crew, except a pinned one.
 
 **Crew item**: One Worktree Card or Loose thread that a Captain started or took in. It has a name that is unique in its Crew, and it can need other items to finish first. At most three run at once, unless the user changes the limit; an item that waits for the user's merge does not count.
 
