@@ -116,7 +116,8 @@ in step with `package.json`.
 ![The full Treelanes board, from Tickets to Done](docs/images/board.png)
 
 The board shows one card per Git worktree, with the worktree's Unsettled
-Threads. All threads in a worktree share its stage. A card leaves the board
+Threads. All threads in a worktree share its stage. The card and its threads
+show the same status icons as the sidebar. A card leaves the board
 when all its threads are settled; new work or attention brings a thread back.
 
 A hand move comes from a drag or `bb treelanes move`:
@@ -165,8 +166,8 @@ Open the Team tab on a Worktree Card to:
 
 - read the talk and write to one member, a group, or all. Your text reaches the
   member's thread, also when it is idle.
-- see each member's state, and add or remove members.
-- see and give the shared tasks.
+- see each member's state, harness and model, and add or remove members.
+- see how many shared tasks are done, and give or end one.
 
 An idle member costs nothing. A lead that waits for its members shows "Waiting
 for team", which is normal. The card moves after the lead's Completion Receipt,
@@ -247,6 +248,7 @@ Open Settings → Plugins → Treelanes.
 - **Task map**: one row for each template step of each task kind (feature,
   bug fix, refactor, perf), plus rows for the orchestrator and automatic
   titles. Each row picks a harness, model, and effort from the live catalogs.
+  Open a kind to see its steps, and a step to see its checks and skills.
 
   ```text
   plan a template step
