@@ -10,7 +10,7 @@ afterEach(async () => {
   );
 });
 
-function lifecycleHost(childStatus = "idle") {
+function lifecycleHost(childStatus = "idle", onList = () => {}) {
   const rows = ["main", "child", "other"].map((id) => ({
     ...makeThreadResponse({ id, projectId: "p", environmentId: id === "other" ? "elsewhere" : "e" }),
     environmentWorkspaceDisplayKind: "managed-worktree",
@@ -22,7 +22,11 @@ function lifecycleHost(childStatus = "idle") {
     pluginId: "treelanes",
     sdk: { threads: {
       get: async ({ threadId }) => rows.find((r) => r.id === threadId)! as never,
-      list: async () => rows as never,
+      list: async ({ threadIds = [] }: { threadIds?: readonly string[] } = {}) => {
+        expect(threadIds.length).toBeLessThanOrEqual(200);
+        onList();
+        return rows.filter((r) => threadIds.includes(r.id)) as never;
+      },
     } },
   });
   hosts.push(host);
@@ -30,24 +34,42 @@ function lifecycleHost(childStatus = "idle") {
   return host.harness;
 }
 
-it("settles a worktree together while a child action affects only that child", async () => {
+it("settles the threads below together, also in another worktree, while a child action affects only that child", async () => {
   const h = lifecycleHost();
   await h.behavior.callRpc("settle", { threadId: "child" });
   const list = () => h.behavior.callRpc("listLifecycle", {}) as Promise<{ rows: { threadId: string; settledAt: number }[] }>;
   expect((await list()).rows.map((r) => r.threadId)).toEqual(["child"]);
   await h.behavior.callRpc("unsettle", { threadId: "child" });
-  await h.behavior.callRpc("settle", { threadId: "main", includeWorktree: true });
+  await h.behavior.callRpc("settle", { threadId: "main", below: ["child", "other", "deleted"] });
   const rows = (await list()).rows;
-  expect(rows.map((r) => r.threadId).sort()).toEqual(["child", "main"]);
-  expect(rows[0].settledAt).toBe(rows[1].settledAt);
+  expect(rows.map((r) => r.threadId).sort()).toEqual(["child", "main", "other"]);
+  expect(new Set(rows.map((r) => r.settledAt)).size).toBe(1);
 });
 
-it("leaves the whole worktree unchanged when a child has live work", async () => {
+it("settles nothing when a thread below has live work", async () => {
   const h = lifecycleHost("active");
   await expect(h.behavior.callRpc("settle", {
-    threadId: "main", includeWorktree: true,
+    threadId: "main", below: ["child"],
   })).rejects.toThrow("live work");
   expect(await h.behavior.callRpc("listLifecycle", {})).toEqual({ rows: [] });
+});
+
+it("finds live work below a row with more than 200 threads", async () => {
+  const h = lifecycleHost("active");
+  const below = [...Array.from({ length: 250 }, (_, i) => `gone-${i}`), "child"];
+  await expect(h.behavior.callRpc("settle", { threadId: "main", below })).rejects.toThrow("live work");
+  expect(await h.behavior.callRpc("listLifecycle", {})).toEqual({ rows: [] });
+});
+
+it("dates a settle before it reads the threads, so attention in between brings the thread back", async () => {
+  let readAt = 0;
+  const h = lifecycleHost("idle", () => {
+    readAt = Date.now();
+    while (Date.now() === readAt);
+  });
+  await h.behavior.callRpc("settle", { threadId: "main" });
+  const { rows } = await h.behavior.callRpc("listLifecycle", {}) as { rows: { settledAt: number }[] };
+  expect(rows[0]!.settledAt).toBeLessThanOrEqual(readAt);
 });
 
 describe("manual thread order store", () => {

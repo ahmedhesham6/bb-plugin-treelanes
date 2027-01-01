@@ -414,6 +414,7 @@ export default async function plugin(bb: BbPluginApi) {
       const choice = taskMap.read().titles;
       return choice?.providerId && choice.model ? { providerId: choice.providerId, model: choice.model } : null;
     },
+    isCaptain: (threadId) => captains.isCaptain(threadId),
   });
 
   const readWorktreeState = db.prepare(

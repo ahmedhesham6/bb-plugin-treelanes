@@ -616,3 +616,10 @@ it("adds its tables to a database of v0.9.0 and keeps the data there", async () 
   await t.rpc("createCaptain", { name: "Billing", purpose: "Exports", projectId: "home" });
   expect((await t.rpc<{ captains: unknown[] }>("getCaptains")).captains).toHaveLength(1);
 });
+
+it("settles no Captain and nothing with it from the sidebar", async () => {
+  const t = await withCaptain();
+  for (const input of [{ threadId: t.captain }, { threadId: "plain", below: [t.captain] }])
+    await expect(t.rpc("settle", input)).rejects.toThrow("This thread is a Captain");
+  expect(await t.rpc("listLifecycle")).toEqual({ rows: [] });
+});

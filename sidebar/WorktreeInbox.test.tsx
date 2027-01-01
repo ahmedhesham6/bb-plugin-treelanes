@@ -57,10 +57,10 @@ function mount(
   );
 }
 afterEach(cleanup);
-it("settles all threads from the main menu and only one from a child menu", async () => {
+it("settles each thread below a main row and only one from a row with none below", async () => {
   const view = mount("b");
   for (const [id, label, input] of [
-    ["b", "Settle all threads in this worktree", { threadId: "b", includeWorktree: true }],
+    ["b", "Settle all 3 threads", { threadId: "b", below: ["b-root", "b-child"] }],
     ["b-child", "Settle thread", { threadId: "b-child" }],
   ] as const) {
     fireEvent.pointerDown(await screen.findByRole("button", { name: `Actions for ${id}` }),
@@ -566,10 +566,49 @@ it("folds a team below its lead, opens it on selection, and nests a worktree tha
   await waitFor(() => expect(shown()).toEqual(["main", "lead", "parser", "side"]));
   view.rerender(<Component {...open("side-child")} />);
   await waitFor(() => expect(shown()).toEqual(["main", "lead", "side", "side-child"]));
-  // A nested worktree still settles as one worktree.
+  // A nested worktree settles without the thread that started it.
   fireEvent.pointerDown(screen.getByRole("button", { name: "Actions for side" }), { button: 0, ctrlKey: false });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Settle all threads in this worktree" }));
-  await waitFor(() => expect(view.rpcCalls).toContainEqual({ method: "settle", input: { threadId: "side", includeWorktree: true } }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Settle all 2 threads" }));
+  await waitFor(() => expect(view.rpcCalls).toContainEqual({ method: "settle", input: { threadId: "side", below: ["side-child"] } }));
+});
+
+/** One thread that started two other worktrees, over a store that settles what the sidebar asks for. */
+function audit(settled: string[], over: Record<string, object> = {}) {
+  const rows = new Set(settled);
+  return renderSlot(slot, { ...props, activeThreadId: null }, {
+    sidebarThreads: { status: "ready", projects: [project("project", "Project")], threads: [
+      fixture("audit", "one"),
+      fixture("fix", "two", { parentThreadId: "audit", ...over.fix }),
+      fixture("worker", "two", { parentThreadId: "fix", ...over.worker }),
+      fixture("other-fix", "three", { parentThreadId: "audit" })] },
+    rpc: {
+      listGroups: () => ({ mains: [], preferred: [], order: [] }), listOrder: () => ({ rows: [] }), saveMain: () => ({ ok: true }),
+      listLifecycle: () => ({ rows: [...rows].map((threadId) => ({ threadId, settledAt: 5, snoozedUntil: null, snoozedAt: null })) }),
+      settle: (input) => {
+        const { threadId, below = [] } = input as { threadId: string; below?: string[] };
+        for (const id of [threadId, ...below]) rows.add(id);
+        return { ok: true };
+      },
+    },
+  });
+}
+const openMenu = async (id: string) =>
+  fireEvent.pointerDown(await screen.findByRole("button", { name: `Actions for ${id}` }), { button: 0, ctrlKey: false });
+
+it.each([[[]], [["audit"]]])("moves a thread and the worktrees it started to Settled (settled before: %j)", async (settled) => {
+  audit(settled);
+  await openMenu("audit");
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Settle all 4 threads" }));
+  const shelf = await screen.findByRole("region", { name: "Settled" });
+  expect(within(shelf).getByText(/Settled \(1\)/)).toBeDefined();
+  expect(screen.queryByRole("region", { name: "Inbox" })).toBeNull();
+});
+
+it("does not offer Settle while a thread in a worktree below has live work", async () => {
+  audit([], { worker: { indicator: "runtime" } });
+  await openMenu("audit");
+  await screen.findByRole("menuitem", { name: "Pin" });
+  expect(screen.queryByRole("menuitem", { name: /Settle/ })).toBeNull();
 });
 it("opens the Settled shelf when a search finds a thread on it", async () => {
   const row = (threadId: string) => ({ threadId, settledAt: 5, snoozedUntil: null, snoozedAt: null });

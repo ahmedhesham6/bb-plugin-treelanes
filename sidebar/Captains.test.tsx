@@ -173,6 +173,13 @@ describe("a Crew thread in the sidebar", () => {
   });
 });
 
+it("counts a worktree that a Captain's own thread started once when it settles", async () => {
+  const view = await open([loose("platform", { title: "Platform" }), fixture("audit", "env-1", { parentThreadId: "platform" }), fixture("worker", "env-1", { parentThreadId: "audit" })], [captain()]);
+  fireEvent.contextMenu(screen.getByRole("link", { name: "audit" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Settle all 2 threads" }));
+  await waitFor(() => expect(view.inspection.rpcCalls.filter(call => call.method === "settle").map(call => call.input)).toEqual([{ threadId: "audit", below: ["worker"] }]));
+});
+
 it("keeps a Captain as the Main Thread of its worktree, for when it is a thread again", async () => {
   const view = await open([fixture("platform", "env-1", { title: "Platform", createdAt: 1 }), fixture("peer", "env-1", { createdAt: 2 })], [captain()], {}, {
     listGroups: () => ({ mains: [{ projectId: "project", environmentId: "env-1", threadId: "platform" }], preferred: [], order: [] }),
