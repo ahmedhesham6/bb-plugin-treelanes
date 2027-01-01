@@ -7,9 +7,9 @@ import { cn } from "../lib/utils";
 import { CountBadge, StateIcon } from "../status-mark";
 import { groupAttentionItems } from "./groups";
 import { threadDisplayTitle } from "./inbox";
+import { relativeTimeLabel } from "./relative-time";
 import { RowContextMenu, RowMenuButton, useRegenerateTitle } from "./RowContextMenu";
 import { hasStatusGlyph, StatusGlyph } from "./StatusGlyph";
-import { StatusOrTime } from "./StatusSlot";
 import { RowLink, type ThreadCardProps } from "./ThreadCard";
 
 /**
@@ -107,7 +107,7 @@ export function CaptainCard({ thread, captain, isActive, now, canRegenerateTitle
           />
         )}
         <div
-          className={cn("group/card relative rounded-lg", tile ? "px-1 pb-1 pt-2" : "px-2 py-1.5", isDragging && "opacity-50",
+          className={cn("group/card relative rounded-lg", tile ? "px-1 pb-1 pt-2.5" : "px-2 py-1.5", isDragging && "opacity-50",
             isActive ? "bg-state-active bb-sidebar-selected-row" : "hover:bg-sidebar-accent",
             !isActive && layout !== null && "bg-sidebar-accent/30")}
         >
@@ -119,7 +119,7 @@ export function CaptainCard({ thread, captain, isActive, now, canRegenerateTitle
                   <CaptainMark name={captain.name} color={captain.color} className="size-12 rounded-lg text-xl" />
                   {needsUser && <span aria-hidden="true" className="absolute -right-1 -top-1 size-2.5 rounded-full bg-indigo-600 dark:bg-indigo-400" />}
                   {(captain.paused || mark) && (
-                    <span className="absolute -bottom-0.5 -right-0.5 grid size-5 place-items-center rounded-md bg-sidebar text-muted-foreground">
+                    <span className="absolute -bottom-px -right-px grid size-5 place-items-center rounded-br-lg rounded-tl-md bg-sidebar text-muted-foreground">
                       {captain.paused ? <><Icon name="Pause" aria-hidden="true" className="size-3.5" /><span className="sr-only">Paused</span></> : mark}
                     </span>
                   )}
@@ -142,7 +142,7 @@ export function CaptainCard({ thread, captain, isActive, now, canRegenerateTitle
                   {needs && <span className="inline-flex"><CountBadge count={captain.needsYou} />{needs}</span>}
                   <span className="grid shrink-0 items-center justify-items-end pointer-coarse:flex pointer-coarse:gap-1">
                     <span className="col-start-1 row-start-1 flex group-hover/card:opacity-0 group-focus-within/card:opacity-0 group-has-[[data-state=open]]/card:opacity-0 pointer-coarse:!opacity-100">
-                      {mark ?? <StatusOrTime thread={thread} now={now} />}
+                      {mark ?? <span className="text-xs tabular-nums text-muted-foreground">{relativeTimeLabel(thread.updatedAt, now)}</span>}
                     </span>
                     <span className="col-start-1 row-start-1 -my-1 opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100">
                       <RowMenuButton {...menu} />

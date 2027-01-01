@@ -198,8 +198,8 @@ Captain** in the actions of a thread that you have. The right pane of a Captain'
 thread has three tabs:
 
 - **Overview**: what needs you, what runs against the limit, what waits, the pull
-  requests, the threads and what is finished. Select a row to open its thread
-  beside the Captain.
+  requests, the threads and what is finished. Select an item to open its thread
+  beside the Captain, where bb can split the view.
 - **Talk**: the messages of the Captain and its Crew, with a short line when items
   finish, and your answers.
 - **Plan and rules**: the plan of the Captain, the rules for the Captain, and the
@@ -217,9 +217,9 @@ on GitHub before you merge. The button cannot detect a push from another machine
 
 Captains show first in the sidebar. A pinned Captain is a tile, and a dot on it
 says that it needs you. Each other Captain is a row with the count of what needs
-you and its oldest request, or what it does now. The threads of its Crew are in
-its Overview, not in the list. The list shows one again when you pin it, when it
-leaves the Crew, or when its Captain ends.
+you and its oldest request, or what it does now. Its Crew is in the Overview, so
+the list hides the threads of the Crew unless you pin one or a search finds it.
+They return to the list when they leave the Crew or the Captain ends.
 
 - **Limit**: at most three items run at once. You can change the number for each
   Captain. An item that waits for your merge does not count.

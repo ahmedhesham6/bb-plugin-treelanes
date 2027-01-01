@@ -492,7 +492,7 @@ export function ThreadInbox({
                   const some = captainTrees.filter((tree) => tree.thread.isPinned === pinned);
                   return (
                     some.length > 0 && (
-                      <ul key={String(pinned)} className={cn(pinned && "grid grid-cols-3 gap-1 pt-1")}>
+                      <ul key={String(pinned)} className={cn(pinned && "grid grid-cols-3 gap-x-1 gap-y-2 pb-2 pt-1")}>
                         {some.map((tree) => (
                           <CaptainCard key={tree.thread.id} {...rowProps(tree)} captain={shown.get(tree.thread.id)!} />
                         ))}

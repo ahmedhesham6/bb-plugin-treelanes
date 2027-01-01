@@ -76,7 +76,7 @@ describe("Captains in the sidebar", () => {
     expect(await row({ crew: [crew(1, "a")] })).toContain("Waiting on its Crew");
     expect(await row({ status: "working" })).toContain("Working");
     expect(await row({ status: "failed" })).toContain("Failed");
-    expect(await row({})).toContain("Idle");
+    expect(await row({}, { indicator: "unread-success", isUnread: true, updatedAt: Date.now() - 16 * 60_000 })).toMatch(/16m.*Idle/);
   });
 
   it("reads a summary from before the new fields", async () => {
