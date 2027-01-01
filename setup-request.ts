@@ -126,7 +126,7 @@ export function buildSetupPrompt(input: SetupPromptInput): string {
     IMPLEMENTATION_GUIDE,
     "You are the persistent task orchestrator. Plan the complete saved outcome, with only needed steps and children. Read /delivery's references/orchestration.md.",
     "Read treelanes_get_context for the full saved task and treelanes_catalog for live execution choices. Choose execution values the live catalog lists. Submit treelanes_apply_setup, then end this turn. Do not edit product code.",
-    ...(swarm ? [] : ["Option: adjacent review steps can share a `parallel` name and run at once in one worktree."]),
+    ...(swarm ? [] : ["Use `team` or `parallel` only when the user asked for it."]),
     `Assignment: ${JSON.stringify({ environmentId: input.environmentId, requestId: input.requestId,
       taskRevision: input.taskRevision, stage: input.stage, activeStepId: input.activeStepId,
       recoveryReason: input.recoveryReason?.slice(0, 2048) ?? null })}`,

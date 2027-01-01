@@ -164,6 +164,8 @@ describe("setup worker prompt", () => {
     expect(prompt).toContain("treelanes_apply_setup");
     expect(prompt).toContain("treelanes_catalog");
     expect(prompt).toContain("persistent task orchestrator");
+    // Workflow keeps one worker for each step, in order, unless the user asks for more.
+    expect(prompt).toContain("Use `team` or `parallel` only when the user asked for it.");
     expect(prompt).toMatch(/do not edit product code/i);
     expect(prompt).toContain('"requestId":12');
     expect(prompt).toContain('"taskRevision":3');

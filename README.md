@@ -156,9 +156,10 @@ layout.
 
 ## Teams
 
-A Setup Step can have a team. The step's worker is the lead; each other member
-is its own thread with one responsibility. The plan can name the members, and
-you, the lead or any member can add or remove them while the step runs.
+A swarm works as a team. In Workflow, each step has one worker, and a team only
+when you ask for one. The step's worker is the lead; each other member is its
+own thread with one responsibility. The plan can name the members, and you, the
+lead or any member can add or remove them while the step runs.
 
 ![The Team tab: two members agree on an export in the talk, and the member list shows one responsibility each](docs/images/team.png)
 
@@ -173,7 +174,7 @@ An idle member costs nothing. A lead that waits for its members shows "Waiting
 for team", which is normal. The card moves after the lead's Completion Receipt,
 when no member works.
 
-Review steps can also run at the same time: adjacent steps with one `parallel`
+Review steps can also run at the same time when you ask for it: adjacent steps with one `parallel`
 name each have their own worker and receipt, and the card waits for all of them.
 
 Members share the card's worktree and its files. The rules are in

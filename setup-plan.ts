@@ -14,7 +14,7 @@ export const setupStepSchema = z.object({
   execution: stepExecutionSchema,
   team: stepTeamSchema.optional(),
   parallel: stepIdSchema.optional()
-    .describe("Name of a Parallel Group. Two or more adjacent steps of one stage with the same name run at the same time in this worktree. The card moves on when each has a current receipt."),
+    .describe("Only when the user asks for steps at the same time, else omit it. Name of a Parallel Group. Two or more adjacent steps of one stage with the same name run at the same time in this worktree. The card moves on when each has a current receipt."),
 }).strict();
 
 export const setupPlanSchema = z.object({

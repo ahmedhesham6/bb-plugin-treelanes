@@ -14,9 +14,9 @@ The provider selects the harness. Choose exact live `providerId`, `model`, `reas
 
 Each step has a stable `id`, `title`, `stage`, short `instructions`, `checks`, and `execution`. Use tool schemas for bounds. Refer to the saved task instead of copying it. Common `requiredChecks` gate only the last implementation step before PR Watch; give each earlier step the checks it needs, with at least one clear check per implementation step. Load selected skills in the worker; skill selection does not limit its tools or grant authority.
 
-A step can also have a `team`: members who start with its worker and work at the same time, each `{ "name", "responsibility" }` with optional `groups`, `providerId`, `model`, `reasoningLevel` and `skills`. The step's own worker is the lead. Plan a team when the step has parts that do not depend on each other; the worker can also add members later. Read [team](team.md).
+A step can also have a `team`: members who start with its worker and work at the same time, each `{ "name", "responsibility" }` with optional `groups`, `providerId`, `model`, `reasoningLevel` and `skills`. The step's own worker is the lead. In `workflow` mode, plan a team only when the user asked for one; each step has one worker otherwise. Read [team](team.md).
 
-Adjacent steps of one stage, such as `quality` and `bug-hunt`, can share a `parallel` name, for example `"parallel":"review"`. This is an option, not a rule. Each step then has its own worker at the same time, and the card moves on when every step has a receipt for the same files. They share one worktree, so say in their `instructions` who edits which files.
+Adjacent steps of one stage, such as `quality` and `bug-hunt`, can share a `parallel` name, for example `"parallel":"review"`. Do this only when the user asked for it; steps run one after the other otherwise. Each step then has its own worker at the same time, and the card moves on when every step has a receipt for the same files. They share one worktree, so say in their `instructions` who edits which files.
 
 For Plan Recovery, keep completed steps unchanged, the active step's ID, position and stage, its checks, and all saved constraints. Plan the stated `nextAction`. An unchanged run cannot fix a base failure or grant missing access. The board permits at most two plan changes.
 

@@ -2254,7 +2254,7 @@ export default async function plugin(bb: BbPluginApi) {
     const self = await teams.memberCaller(threadId, environmentId);
     return teams.changeTask(self.environmentId, self.name, change);
   }
-  bb.agents.registerTool({ name: "treelanes_team", description: "The team of the current Setup Step: its members with status, the shared tasks and the talk. Any member can add or remove members while the step runs; the step's worker is the lead. With no input it reads the team.",
+  bb.agents.registerTool({ name: "treelanes_team", description: "The team of the current Setup Step: its members with status, the shared tasks and the talk. In workflow mode, start a team only when the user asks. Any member can add or remove members while the step runs; the step's worker is the lead. With no input it reads the team.",
     parameters: teamToolSchema,
     async execute(input, context) { return JSON.stringify(await teamTool(context.threadId, input)); },
   });

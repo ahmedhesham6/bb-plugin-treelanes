@@ -8,7 +8,7 @@ Every tool below also runs in the shell with the same JSON: `bb treelanes team`,
 
 `treelanes_team` with no input reads the members, the shared tasks and the talk. Use `with` for the messages of one member and `beforeMessage` for older ones.
 
-Any member can add members while the step runs, one or tens:
+In `workflow` mode, start a team only when the user asked for one. In a team, any member can add members while the step runs, one or tens:
 
 ```json
 {"add":[{"name":"parser","responsibility":"Own src/parser and its tests","groups":["code"]},

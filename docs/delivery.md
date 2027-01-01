@@ -133,8 +133,9 @@ setup to finish.
 
 ### Parallel Groups
 
-Adjacent steps of one stage with the same `parallel` name run at the same time,
-for example the strict review and the bug hunt. `parallel-steps.ts` holds the
+Steps run one after the other. When the user asks for it, adjacent steps of one
+stage share a `parallel` name and run at the same time, for example the strict
+review and the bug hunt. `parallel-steps.ts` holds the
 rules.
 
 - Each step keeps its own worker, Execution Choice, checks, receipt, Blocked
