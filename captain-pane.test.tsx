@@ -38,7 +38,8 @@ async function open(component: any, view: () => CaptainView, rpc: Calls = {}) {
   await waitFor(() => expect(slot.queryByText("Loading the Captain…")).toBeNull());
   return { slot, threadId, change: () => slot.behavior.emitRealtime(CAPTAIN_CHANGED, { threadId }),
     calls: (method: string) => slot.inspection.rpcCalls.filter(call => call.method === method).map(call => call.input as any),
-    opened: () => slot.inspection.navigateCalls.map(call => (call as { threadId?: string }).threadId) };
+    /** The threads that opened beside the Captain. */
+    opened: () => slot.inspection.navigateCalls.map(call => "options" in call && call.options?.split ? call.threadId : call) };
 }
 type Slot = Awaited<ReturnType<typeof open>>["slot"];
 const section = (slot: Slot, name: string) => within(slot.getByRole("region", { name }));

@@ -24,13 +24,10 @@ export function CardStatusOrTime({
   summary,
   updatedAt,
   now,
-  iconOnly,
 }: {
   summary: readonly AttentionItem[];
   updatedAt: number;
   now: number;
-  /** A one-line row keeps its room for the title. */
-  iconOnly?: boolean;
 }) {
   const top = summary[0];
   if (!top) return <span>{relativeTimeLabel(updatedAt, now)}</span>;
@@ -42,9 +39,7 @@ export function CardStatusOrTime({
       className={cn("inline-flex items-center gap-1 font-medium", status.className)}
     >
       <Icon name={status.icon} aria-hidden="true" className="size-4 shrink-0" />
-      {iconOnly
-        ? null
-        : top.count > 1
+      {top.count > 1
         ? `${top.count} ${status.label.toLowerCase()}`
         : status.label}
     </span>

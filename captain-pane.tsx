@@ -201,11 +201,14 @@ const STATUS: Record<CaptainView["status"], { label: string; state: WorkState }>
   working: { label: "Working", state: "working" }, "waiting-for-input": { label: "Waits for your answer", state: "input" }, failed: { label: "Failed", state: "failed" }, idle: { label: "Idle", state: "idle" },
 };
 
+/** What a Captain does now, in words. */
+export const captainWords = ({ paused, status }: Pick<CaptainView, "paused" | "status">, crewRuns: boolean) => paused ? "Paused" : status === "idle" && crewRuns ? "Waiting on its Crew" : STATUS[status].label;
+
 function Header({ captain, rpc, refresh }: { captain: CaptainView; rpc: Rpc; refresh(): Promise<void> }) {
   const [open, setOpen] = useState(false);
   const action = useAction();
   const update = (change: { paused?: boolean; maxRunning?: number }) => void action.run(async () => { await rpc.call("updateCaptain", { captainId: captain.id, ...change }); await refresh(); });
-  const { label, state } = STATUS[captain.status];
+  const { state } = STATUS[captain.status];
   return (
     <header>
       <div className="flex items-center gap-1.5 border-b border-border px-3 py-2">
@@ -213,7 +216,7 @@ function Header({ captain, rpc, refresh }: { captain: CaptainView; rpc: Rpc; ref
         <div className="mr-auto min-w-0">
           <Crumb captain={captain} page="Overview" />
           <p className={cn("flex items-center gap-1 truncate text-xs", captain.paused ? "text-muted-foreground" : stateClass(state))}>
-            {captain.paused ? "Paused" : <>{state === "idle" ? null : <StateIcon state={state} className={cn("size-3.5", state === "working" && "motion-safe:animate-spin [animation-duration:4s]")} />}{state === "idle" && captain.running ? "Waiting on its Crew" : label}</>}
+            {captain.paused || state === "idle" ? null : <StateIcon state={state} className={cn("size-3.5", state === "working" && "motion-safe:animate-spin [animation-duration:4s]")} />}{captainWords(captain, captain.running > 0)}
           </p>
         </div>
         <Button variant="outline" size="sm" className="shrink-0 max-md:pointer-coarse:h-10" disabled={action.busy} onClick={() => update({ paused: !captain.paused })}>{captain.paused ? "Resume" : "Pause"}</Button>
@@ -259,7 +262,7 @@ function Overview({ captain, refresh }: { captain: CaptainView; refresh(): Promi
 
   const words = search.trim().toLowerCase();
   const time = (at: number) => relativeTimeLabel(at, Math.max(now, at));
-  const openThread = (threadId: string | null | undefined) => threadId ? () => navigate.toThread(threadId) : undefined;
+  const openThread = (threadId: string | null | undefined) => threadId ? () => navigate.toThread(threadId, { split: true }) : undefined;
   const requests = captain.requests.filter(request => matches(words, request.title, request.body, request.item?.title, REQUESTS[request.kind].label));
   const crew = captain.crew.filter(item => matches(words, item.title, item.name, item.stage, item.model, item.projectName, item.detail, STATES[item.state].label,
     item.pullRequest?.outcome === "available" ? `#${item.pullRequest.number} ${item.pullRequest.title}` : null));

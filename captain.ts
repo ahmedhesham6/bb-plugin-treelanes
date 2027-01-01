@@ -357,13 +357,14 @@ export function createCaptains(bb: BbPluginApi, db: Db, hooks: Pick<RequestHooks
   }))].sort((a, b) => a.createdAt - b.createdAt);
   async function summary(row: CaptainRow): Promise<Omit<CaptainSummary, "crew">> {
     const thread = await bb.sdk.threads.get({ threadId: row.thread_id! }).catch(() => null);
+    const open = openRequests(row.id);
     return { id: row.id, threadId: row.thread_id!, projectId: row.project_id, name: row.name, color: (row.id - 1) % COLORS, paused: Boolean(row.paused),
-      status: threadState(thread as never), needsYou: openRequests(row.id).length };
+      status: threadState(thread as never), needsYou: open.length, oldestRequest: open[0]?.title ?? null };
   }
   /** A click on a card opens the worker of its step. */
   const openThread = (item: CrewRow) => (item.kind === "card" && item.environment_id ? hooks.card(item.environment_id)?.ownerThreadId : null) ?? item.thread_id;
   const list = async () => ({ captains: await Promise.all(all().map(async (row): Promise<CaptainSummary> => ({ ...await summary(row), crew: crew.active(row.id).map(item => ({
-    id: item.id, name: item.name, title: item.title, kind: item.kind, state: item.state, threadId: openThread(item), environmentId: item.environment_id })) }))) });
+    id: item.id, name: item.name, title: item.title, kind: item.kind, state: item.state, threadId: openThread(item), environmentId: item.environment_id, projectId: item.project_id })) }))) });
 
   async function items(row: CaptainRow): Promise<CrewItemView[]> {
     const rows = crew.active(row.id);

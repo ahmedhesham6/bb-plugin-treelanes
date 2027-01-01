@@ -288,14 +288,14 @@ describe("Needs you card: other requests", () => {
     slot.lifecycle.unmount();
   });
 
-  it("names the Crew item that asks, and opens its thread", async () => {
+  it("names the Crew item that asks, and opens its thread beside the Captain", async () => {
     const { slot } = await open(view([merge(4), request(-5, "Invite teammates asks in its thread", { kind: "thread", options: [], item: { id: 5, name: "invite", title: "Invite teammates", kind: "thread", threadId: "thread-5" } })]));
     fireEvent.click(button(slot, "Rate limits"));
     fireEvent.click(button(slot, "Next request"));
     expect(card(slot).queryByRole("textbox")).toBeNull();
     expect(card(slot).queryByRole("button", { name: "Dismiss" })).toBeNull();
     fireEvent.click(button(slot, "Open thread"));
-    expect(slot.inspection.navigateCalls.map(call => (call as { threadId?: string }).threadId)).toEqual(["thread-rate", "thread-5"]);
+    expect(slot.inspection.navigateCalls).toMatchObject(["thread-rate", "thread-5"].map(threadId => ({ threadId, options: { split: true } })));
     slot.lifecycle.unmount();
   });
 

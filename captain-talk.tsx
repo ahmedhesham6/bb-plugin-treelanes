@@ -16,10 +16,10 @@ type Entry<Type extends CaptainTalkEntry["type"]> = Extract<CaptainTalkEntry, { 
 type Captain = Pick<CaptainView, "name" | "color" | "threadId">;
 export const linkClass = "rounded font-medium text-blue-700 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:text-blue-300";
 
-/** The title of a Crew item. It opens the item's thread, when there is one. */
+/** The title of a Crew item. It opens the item's thread beside the Captain, when there is one. */
 export function CrewLink({ item, className }: { item: Pick<CrewRef, "title" | "threadId">; className?: string }) {
   const navigate = useBbNavigate();
-  return item.threadId ? <button type="button" className={cn(linkClass, "text-left", className)} onClick={() => navigate.toThread(item.threadId!)}>{item.title}</button> : <span className={cn("font-medium text-foreground", className)}>{item.title}</span>;
+  return item.threadId ? <button type="button" className={cn(linkClass, "text-left", className)} onClick={() => navigate.toThread(item.threadId!, { split: true })}>{item.title}</button> : <span className={cn("font-medium text-foreground", className)}>{item.title}</span>;
 }
 
 /** "Waiting on A and B": the Crew items that work now. Empty when none works. */

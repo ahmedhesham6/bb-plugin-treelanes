@@ -145,7 +145,9 @@ export type CaptainSummary = {
   status: "working" | "waiting-for-input" | "idle" | "failed";
   /** How many open requests need the user. */
   needsYou: number;
-  crew: Pick<CrewItemView, "id" | "name" | "title" | "kind" | "state" | "threadId" | "environmentId">[];
+  /** The title of the oldest of them. An older server does not send it. */
+  oldestRequest?: string | null;
+  crew: (Pick<CrewItemView, "id" | "name" | "title" | "kind" | "state" | "threadId" | "environmentId"> & { /** An older server does not send it. */ projectId?: string })[];
 };
 
 export type DocumentView = { text: string; revision: number; updatedAt: number | null };

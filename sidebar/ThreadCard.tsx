@@ -5,19 +5,14 @@ import {
   type PluginSidebarThread,
 } from "@get-bb/plugin-sdk/app";
 import { groupAttentionItems } from "./groups";
-import type { CaptainSummary } from "../captain-contract";
-import { CaptainMark } from "../captain-mark";
-import { CrewMark } from "../captain-pane";
 import { Icon } from "../components/ui/icon";
 import { cn } from "../lib/utils";
-import { CountBadge, StateIcon } from "../status-mark";
 import {
   RowContextMenu,
   RowMenuButton,
   useRegenerateTitle,
 } from "./RowContextMenu";
 import { ProviderGlyph } from "./ProviderGlyph";
-import { hasStatusGlyph } from "./StatusGlyph";
 import { StatusOrTime } from "./StatusSlot";
 import { CardStatusOrTime } from "./CardStatus";
 import { ProjectChip } from "./ProjectChip";
@@ -63,14 +58,66 @@ export interface ThreadCardProps {
   shelf?: ThreadShelf;
   wakeAt?: number | null;
   onRestore?: () => void;
-  /** The thread is a Captain: one line with its mark, and how many requests need the user. */
-  captain?: CaptainSummary;
-  /** The Crew item of this row. */
-  crewItem?: CaptainSummary["crew"][number];
 }
 /** Each level goes in less after the first: a sidebar is narrow. */
 export const rowIndent = (depth: number) =>
   `${1.25 + 0.75 * (Math.min(depth, 5) - 1)}rem`;
+
+/** The link that covers a row: it opens the thread, and it drags the row. */
+export function RowLink({
+  thread,
+  title,
+  isActive,
+  splitProps,
+  onSelect,
+  onNavigate,
+  onDragStart,
+  onDragEnd,
+}: Pick<ThreadCardProps, "thread" | "isActive" | "onSelect" | "onNavigate" | "onDragStart" | "onDragEnd"> & {
+  title: string;
+  splitProps: ReturnType<typeof useSplit>["splitProps"];
+}) {
+  const dragged = useRef(false);
+  const navigate = useBbNavigate();
+  const open = (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    if (dragged.current) {
+      dragged.current = false;
+      return;
+    }
+    onSelect?.();
+    navigate.toThread(thread.id, { split: event.metaKey || event.ctrlKey });
+    onNavigate();
+  };
+  return (
+    <a
+      {...splitProps}
+      draggable
+      data-sidebar-thread-shortcut-target=""
+      data-sidebar-thread-id={thread.id}
+      href="#"
+      aria-label={title}
+      aria-current={isActive ? "page" : undefined}
+      title={title}
+      onPointerDown={(event) => {
+        dragged.current = false;
+        if (event.shiftKey) splitProps.onPointerDown?.(event);
+      }}
+      onDragStart={(event) => {
+        if (event.shiftKey) {
+          event.preventDefault();
+          return;
+        }
+        dragged.current = true;
+        event.dataTransfer.setDragImage(event.currentTarget.parentElement!, 20, 20);
+        onDragStart(event);
+      }}
+      onDragEnd={onDragEnd}
+      onClick={open}
+      className="absolute inset-0 cursor-pointer rounded-lg active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    />
+  );
+}
 
 export function ThreadCard(props: ThreadCardProps) {
   const {
@@ -97,26 +144,12 @@ export function ThreadCard(props: ThreadCardProps) {
     shelf = "active",
     wakeAt,
     onRestore,
-    captain,
-    crewItem,
   } = props;
-  const compact = depth > 0 || captain !== undefined;
-  const dragged = useRef(false);
-  const navigate = useBbNavigate();
+  const compact = depth > 0;
   const { splitProps, layout } = useSplit(thread.id);
   const title = threadDisplayTitle(thread);
   const regenerate = useRegenerateTitle(thread.id);
   const [menuOpen, setMenuOpen] = useState(false);
-  const open = (event: MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault();
-    if (dragged.current) {
-      dragged.current = false;
-      return;
-    }
-    onSelect?.();
-    navigate.toThread(thread.id, { split: event.metaKey || event.ctrlKey });
-    onNavigate();
-  };
   const park = canPark && shelf === "active";
   const tomorrow = resolveSnoozePresets(new Date()).find(
     (p) => p.id === "tomorrow",
@@ -148,8 +181,7 @@ export function ThreadCard(props: ThreadCardProps) {
                         }
                         onClick={group.toggle}
                         className={cn(
-                          captain ? "mr-0" : "-mr-1.5",
-                          "pointer-events-auto flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs tabular-nums hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3 pointer-coarse:after:content-['']",
+                          "pointer-events-auto -mr-1.5 flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs tabular-nums hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3 pointer-coarse:after:content-['']",
                           group.expanded &&
                             "bg-sidebar-accent text-sidebar-foreground",
                         )}
@@ -165,16 +197,8 @@ export function ThreadCard(props: ThreadCardProps) {
                         />
                       </button>
   );
-  const summary = group?.summary ?? groupAttentionItems([thread]);
-  const folded = hasThreadsControl && !group.expanded && !captain;
-  /** What the thread itself says comes first, except that it is unread. */
-  const quiet = folded
-    ? !summary[0] || summary[0].kind === "unread"
-    : thread.indicator === "unread-success" || !hasStatusGlyph(thread.indicator);
-  const crewWorks = captain?.crew.some(
-    (c) => c.state === "working" || c.state === "starting",
-  );
   const metaLineEmpty = !location && !pr && !hasThreadsControl;
+  const summary = group?.summary ?? groupAttentionItems([thread]);
   const snoozeLine = shelf === "snoozed" && wakeAt && (
     <p className="pointer-events-none relative mt-1 flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
       <Icon name="Clock" aria-hidden="true" className="size-3.5" />
@@ -203,9 +227,9 @@ export function ThreadCard(props: ThreadCardProps) {
         onDrop={onDrop}
         className={cn(
           "relative list-none",
-          depth > 0 ? "border-l border-sidebar-border pl-2" : "mt-1",
+          compact ? "border-l border-sidebar-border pl-2" : "mt-1",
         )}
-        style={depth > 0 ? { marginLeft: rowIndent(depth) } : undefined}
+        style={compact ? { marginLeft: rowIndent(depth) } : undefined}
       >
         {dropPlacement && (
           <span
@@ -235,82 +259,39 @@ export function ThreadCard(props: ThreadCardProps) {
               className="pointer-events-none absolute inset-y-3 left-0 w-0.5 rounded-full bg-sidebar-primary"
             />
           )}
-          <a
-            {...splitProps}
-            draggable
-            data-sidebar-thread-shortcut-target=""
-            data-sidebar-thread-id={thread.id}
-            href="#"
-            aria-label={title}
-            aria-current={isActive ? "page" : undefined}
+          <RowLink
+            thread={thread}
             title={title}
-            onPointerDown={(event) => {
-              dragged.current = false;
-              if (event.shiftKey) splitProps.onPointerDown?.(event);
-            }}
-            onDragStart={(event) => {
-              if (event.shiftKey) {
-                event.preventDefault();
-                return;
-              }
-              dragged.current = true;
-              event.dataTransfer.setDragImage(
-                event.currentTarget.parentElement!,
-                20,
-                20,
-              );
-              onDragStart(event);
-            }}
+            isActive={isActive}
+            splitProps={splitProps}
+            onSelect={onSelect}
+            onNavigate={onNavigate}
+            onDragStart={onDragStart}
             onDragEnd={onDragEnd}
-            onClick={open}
-            className="absolute inset-0 cursor-pointer rounded-lg active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           {compact ? (
             <>
               <div className="pointer-events-none relative flex min-h-7 items-center gap-2 pointer-coarse:min-h-9">
-                {captain && <CaptainMark name={captain.name} color={captain.color} />}
                 <span
                   className={cn(
                     "min-w-0 flex-1 self-center truncate text-sm leading-5 pointer-coarse:text-base pointer-coarse:leading-6",
-                    captain && "font-medium",
                     thread.isUnread && "font-semibold",
                     regenerate.pending && "text-muted-foreground",
                   )}
                 >
                   {title}
                 </span>
-                {captain?.paused && (
-                  <span className="text-xs text-muted-foreground">Paused</span>
-                )}
-                {captain && captain.needsYou > 0 && (
-                  <span className="inline-flex">
-                    <CountBadge count={captain.needsYou} />
-                    <span className="sr-only">{captain.needsYou} need you</span>
-                  </span>
-                )}
                 {pr && <PullRequest pr={pr} />}
                 {threadsControl}
                 <span className="grid min-h-7 shrink-0 items-center justify-items-end pointer-coarse:flex pointer-coarse:min-h-9 pointer-coarse:gap-1">
                   <span
                     className={cn(
                       "col-start-1 row-start-1 text-xs group-hover/card:opacity-0 group-focus-within/card:opacity-0",
-                      (captain || crewItem) && "flex",
-                      // On a phone the name of a Captain needs the room of its age.
-                      captain && quiet && !crewWorks && !thread.isUnread && "pointer-coarse:hidden",
                       menuOpen && "opacity-0",
                     )}
                   >
-                    {quiet && crewItem ? (
-                      <CrewMark state={crewItem.state} />
-                    ) : quiet && crewWorks ? (
-                      <StateIcon
-                        state="working"
-                        label="Its Crew works"
-                        className="motion-safe:animate-spin [animation-duration:4s]"
-                      />
-                    ) : folded ? (
+                    {hasThreadsControl && !group.expanded ? (
                       <CardStatusOrTime
-                        iconOnly={!!crewItem}
                         summary={summary}
                         updatedAt={thread.updatedAt}
                         now={now}
@@ -328,7 +309,7 @@ export function ThreadCard(props: ThreadCardProps) {
                     <RowMenuButton {...menu} onOpenChange={setMenuOpen} />
                   </span>
                 </span>
-                {!captain && <ProviderGlyph providerId={thread.providerId} />}
+                <ProviderGlyph providerId={thread.providerId} />
               </div>
               {activityText}
               {snoozeLine}

@@ -420,6 +420,9 @@ describe("what wakes the Captain", () => {
     worker.hasPendingInteraction = true;
     await t.emit("interaction.pending", worker.id);
     expect(await t.view()).toMatchObject({ needsYou: 1, running: 1, crew: [{ state: "asking" }], requests: [{ kind: "thread", item: { threadId: worker.id } }] });
+    await t.tool(t.captain, "captain", { do: { action: "ask", title: "Which price?", body: "One or two?" } });
+    expect(await t.rpc("getCaptains")).toMatchObject({ captains: [{ needsYou: 2, oldestRequest: "Look at one asks in its thread", crew: [{ projectId: "home" }] }] });
+    await t.tool(t.captain, "captain", { do: { action: "withdraw", request: 1 } });
     worker.hasPendingInteraction = false;
     await t.emit("experimental_thread.events", worker.id, { sequence: 9 });
     expect(await t.view()).toMatchObject({ needsYou: 0, crew: [{ state: "working" }], requests: [] });

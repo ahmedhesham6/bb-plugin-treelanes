@@ -226,7 +226,7 @@ function NeedsYou({ captain, threadId, refresh }: { captain: CaptainView; thread
   function actions(): ReactNode {
     const enter = <kbd className="rounded bg-muted px-1 text-muted-foreground pointer-coarse:hidden" aria-hidden="true">↵</kbd>;
     return <>
-      {request!.kind === "thread" && item?.threadId ? <Button type="button" size="sm" onClick={() => navigate.toThread(item.threadId!)}>Open thread</Button> : null}
+      {request!.kind === "thread" && item?.threadId ? <Button type="button" size="sm" onClick={() => navigate.toThread(item.threadId!, { split: true })}>Open thread</Button> : null}
       {isQuestion && !several || !isQuestion && ready ? <Button type="button" size="sm" variant={isQuestion ? "default" : "outline"} disabled={!ready || blocked} onClick={() => send([request!])}>Send</Button> : null}
       {isQuestion && several ? <>
         <Button type="button" size="sm" variant="outline" disabled={!ready || blocked} onClick={() => send([request!])}>Send this one now</Button>
