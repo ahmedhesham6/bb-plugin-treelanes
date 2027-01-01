@@ -170,6 +170,18 @@ describe("a plan with a team", () => {
   it("fails when it is saved if a member cannot run", async () => {
     await expect(teamCard([{ name: "coder", responsibility: "Code", model: "gone" }])).rejects.toThrow(/Step build, team member coder: .*gone/);
   });
+
+  it("refuses the name captain when a worker saves a plan, and keeps a plan from before Captains that has it", async () => {
+    const t = await teamCard(pair);
+    const read = async () => (await t.tool(t.lead().id, "get_context")).task;
+    const withNext = (task: Awaited<ReturnType<typeof read>>, team: unknown[]) => ({ ...task, setup: { ...task.setup, steps: [task.setup.steps[0], { ...task.setup.steps[1], team }] } });
+    const check = { name: "checker", responsibility: "Check the sources" };
+    await expect(t.tool(t.lead().id, "set_task", withNext(await read(), [{ ...check, name: "captain" }]))).rejects.toThrow(/captain is a reserved name/);
+    await expect(t.tool(t.lead().id, "set_task", withNext(await read(), [{ ...check, groups: ["captain"] }]))).rejects.toThrow(/captain is a reserved name/);
+    t.bb.storage.database().prepare(`UPDATE worktree_task_contexts SET context_json = replace(context_json, '"coder"', '"captain"')`).run();
+    await t.tool(t.lead().id, "set_task", withNext(await read(), [check]));
+    expect((await read()).setup.steps.map((each: { team: { name: string }[] }) => each.team.map(member => member.name))).toEqual([["captain", "tester"], ["checker"]]);
+  });
 });
 
 describe("team messages", () => {
@@ -779,6 +791,15 @@ describe("failures around a team", () => {
     expect(t.sentTo(t.thread("tester").id)).toEqual([]);
     await t.force();
     expect(t.sentTo(t.thread("tester").id).join().match(/change \d/g)).toEqual(Array.from({ length: 6 }, (_, i) => `change ${i}`));
+  });
+
+  it("stops after five failed sends to a member from before Captains that is named captain", async () => {
+    const t = await teamCard(pair);
+    t.bb.storage.database().prepare("UPDATE team_members SET name = 'captain' WHERE name = 'coder'").run();
+    t.fail.send = 5;
+    await t.tool(t.lead().id, "message", { to: ["captain"], text: "Start" });
+    for (let i = 0; i < 4; i++) await t.force();
+    expect((await t.view()).messages).toContainEqual(expect.objectContaining({ text: "Start", failedFor: ["captain"] }));
   });
 
   it("wakes the lead each time the team talked and then went idle without a receipt", async () => {

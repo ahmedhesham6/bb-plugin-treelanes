@@ -23,7 +23,7 @@ import type { GeneratedTitle } from "./sidebar/display-title";
 import { sidebar, sidebarMigrations } from "./sidebar/server";
 import { importMigration, importOldData } from "./import-data";
 import { cardTeamSchema, memberNameSchema, messageSchema, newMemberSchema, teamRpc, teamTaskSchema, USER } from "./team-contract";
-import { createTeams, teamMigration } from "./team";
+import { createTeams, refuseCaptainName, teamMigration } from "./team";
 import { captainActionSchema, captainControlSchema, captainRpc } from "./captain-contract";
 import { ASKS_USER, idleLook, lastWords, pullRequestLook, pullRequestView, stuckLook, type CardLook } from "./captain-crew";
 import { CAPTAIN_INSTRUCTIONS, captainMigration, createCaptains } from "./captain";
@@ -1372,6 +1372,9 @@ export default async function plugin(bb: BbPluginApi) {
       requireStepChoices(task, task.setup.steps.filter((step, index) => index >= active && !fixedSteps.has(step.id)), taskMap.read());
     }
     validateSetupRevision(current.task?.setup, task.setup, state.active_step_id, state.stage, activeFixed, startedParallel);
+    const members = (setup: TaskContext["setup"]) => setup?.steps.flatMap(step => (step.team ?? []).map(member => ({ member, key: JSON.stringify([step.id, member]) }))) ?? [];
+    const savedMembers = new Set(members(current.task?.setup).map(({ key }) => key));
+    refuseCaptainName(members(task.setup).filter(({ key }) => !savedMembers.has(key)).map(({ member }) => member));
     // Workers of a started Parallel Group hold this stage version, so it stays.
     const correctedSelection = !startedParallel.size && launch && ["failed", "blocked"].includes(launch.status) && !prepared?.execution_json &&
       JSON.stringify(activeSetupStep(current.task?.setup, state.active_step_id)?.execution) !== JSON.stringify(activeSetupStep(task.setup, state.active_step_id)?.execution);

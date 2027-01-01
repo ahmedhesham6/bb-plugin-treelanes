@@ -402,6 +402,17 @@ describe("what wakes the Captain", () => {
     expect(t.sentTo(t.captain)[0]).not.toContain("taxes too");
   });
 
+  it("gives a question to a resumed Captain at once, also when an ordinary finish came after it", async () => {
+    const t = await withCaptain();
+    await t.start(loose("one"), loose("two"));
+    const { id: captainId } = await t.view();
+    await t.rpc("updateCaptain", { captainId, paused: true });
+    await t.tool(t.started("Look at one").id, "message", { to: ["captain"], text: "Which date?" });
+    await t.idle(t.started("Look at two").id);
+    await t.rpc("updateCaptain", { captainId, paused: false });
+    expect(t.sentTo(t.captain)).toEqual([expect.stringMatching(/Which date\?[^]*two[^]*finished/)]);
+  });
+
   it("shows a Crew thread with an open bb question in Needs you until the user answers it there", async () => {
     const t = await withCaptain();
     await t.start(loose("one"));

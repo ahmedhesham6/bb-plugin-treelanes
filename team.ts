@@ -79,6 +79,11 @@ async function eachLimited<T>(items: readonly T[], limit: number, run: (item: T)
   }));
 }
 
+/** Not in the schema: a plan saved before Captains existed can have this name and must stay readable. */
+export function refuseCaptainName(added: readonly Pick<NewMember, "name" | "groups">[]) {
+  if (added.some(member => member.name === CAPTAIN || member.groups?.includes(CAPTAIN))) throw new Error("captain is a reserved name. Choose another name.");
+}
+
 export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   /** The current step of a card, or null when it has no stage. */
   step(environmentId: string): TeamStep | null;
@@ -239,8 +244,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
     const names = [...members.map(member => member.name), ...added.map(member => member.name)];
     const twice = names.find((name, index) => names.indexOf(name) !== index);
     if (twice) throw new Error(`The team already has a member ${twice}. Choose another name.`);
-    // Not in the schema: a plan saved before Captains existed can have this name and must stay readable.
-    if (added.some(member => member.name === CAPTAIN || member.groups?.includes(CAPTAIN))) throw new Error("captain is a reserved name. Choose another name.");
+    refuseCaptainName(added);
     const both = [...members.flatMap(groupsOf), ...added.flatMap(member => member.groups ?? [])].find(group => names.includes(group));
     if (both) throw new Error(`${both} is the name of a member and of a group. Choose another name.`);
   }
@@ -593,7 +597,7 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
       const pause = (attempts: number) => Math.min(attempts, MAX_PAUSES) * SEND_PAUSE_MS;
       for (const row of tried) failed.run(row.attempts + 1, errorText(error), Date.now() + pause(row.attempts + 1), row.id, recipient);
       // A Captain lives for weeks, so its host can be away for longer than the attempts last. It loses no event.
-      if (recipient !== CAPTAIN) undelivered(team, recipient, tried.filter(row => row.attempts + 1 >= SEND_ATTEMPTS), errorText(error));
+      if (!captain) undelivered(team, recipient, tried.filter(row => row.attempts + 1 >= SEND_ATTEMPTS), errorText(error));
       later(team, pause(Math.max(...rows.map(row => row.attempts + 1))));
       bb.log.warn(`Team message to ${recipient} in ${team.environment_id}: ${errorText(error)}`);
       return;
@@ -889,10 +893,10 @@ export function createTeams(bb: BbPluginApi, db: Db, hooks: {
   function tellCaptain(id: string, from: string, text: string, groupMs = 0) {
     const team = captainTeam(id);
     if (!team) return null;
-    const open = "team_id = ? AND recipient = ? AND status = 'waiting' AND attempts = 0";
-    const due = (db.prepare(`SELECT MAX(next_attempt_at) AS at FROM team_deliveries WHERE ${open}`).get(team.id, CAPTAIN) as { at: number | null }).at ?? 0;
+    // A message that is due already, such as a question from a pause, takes this one along and does not wait for it.
+    const due = (db.prepare("SELECT MIN(next_attempt_at) AS at FROM team_deliveries WHERE team_id = ? AND recipient = ? AND status IN ('waiting', 'held') AND attempts = 0").get(team.id, CAPTAIN) as { at: number | null }).at;
     const now = Date.now();
-    const at = !groupMs ? 0 : due > now ? due : now + groupMs;
+    const at = groupMs ? due ?? now + groupMs : 0;
     const message = post(team, from, [CAPTAIN], [CAPTAIN], text, undefined, at);
     later(team, Math.max(0, at - now));
     return message;
