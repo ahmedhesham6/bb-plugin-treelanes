@@ -103,7 +103,7 @@ export const sidebarRpcContract = defineRpcContract({
     output: z.object({ ok: z.boolean() }),
   },
   settle: {
-    input: threadIdSchema.extend({ includeWorktree: z.boolean().optional() }),
+    input: threadIdSchema.extend({ below: z.array(z.string().trim().min(1)).optional() }),
     output: z.object({ ok: z.boolean() }),
   },
   unsettle: { input: threadIdSchema, output: z.object({ ok: z.boolean() }) },
@@ -125,6 +125,7 @@ export const ORDER_CHANNEL = "order";
 export function sidebar(bb: BbPluginApi, db: Db, deps: {
   preferredMains(): MainThread[];
   titleChoice(): TitleChoice | null;
+  isCaptain(threadId: string): boolean;
 }) {
   const readAll = (): StoredLifecycleRow[] =>
     (
@@ -229,35 +230,19 @@ export function sidebar(bb: BbPluginApi, db: Db, deps: {
             : null;
     return result ? { exitCode: 0, stdout: JSON.stringify(result) + "\n" } : null;
   }
-  async function requireParkable(threadId: string, includeWorktree = false) {
-    const thread = await bb.sdk.threads.get({ threadId });
+  async function requireParkable(threadId: string, below: readonly string[] = []) {
+    const ids = [...new Set([threadId, ...below])];
+    if (ids.some(deps.isCaptain)) throw new Error("This thread is a Captain. Turn it back into a thread before you settle it.");
     const targets: Awaited<ReturnType<typeof bb.sdk.threads.list>> = [];
-    for (let offset = 0; ; offset += 200) {
-      const page = await bb.sdk.threads.list({
-        projectId: thread.projectId,
+    // bb takes at most 200 ids per call. It leaves out a thread that is gone or archived.
+    for (let at = 0; at < ids.length; at += 200)
+      targets.push(...await bb.sdk.threads.list({
+        threadIds: ids.slice(at, at + 200),
         archived: false,
         includeHidden: false,
         limit: 200,
-        offset,
-      });
-      targets.push(
-        ...page.filter((t) =>
-          t.projectId === thread.projectId &&
-          !t.archivedAt && !t.deletedAt && t.visibility !== "hidden" &&
-          (t.id === threadId ||
-            (includeWorktree && thread.environmentId !== null &&
-              t.environmentId === thread.environmentId)),
-        ),
-      );
-      if (page.length < 200 || (!includeWorktree && targets.length)) break;
-    }
-    const root = targets.find((t) => t.id === threadId);
-    if (!root) throw new Error("This thread is unavailable.");
-    if (
-      includeWorktree &&
-      !["managed-worktree", "unmanaged-worktree"].includes(root.environmentWorkspaceDisplayKind)
-    )
-      throw new Error("This thread is not in a Git worktree.");
+      }));
+    if (!targets.some((t) => t.id === threadId)) throw new Error("This thread is unavailable.");
     if (targets.some((t) =>
       t.hasPendingInteraction ||
       ["active", "pending", "starting", "stopping"].includes(t.status) ||
@@ -266,11 +251,13 @@ export function sidebar(bb: BbPluginApi, db: Db, deps: {
       throw new Error("A thread has live work or needs input.");
     return targets.map((t) => t.id);
   }
-  async function settle({ threadId, includeWorktree }: { threadId: string; includeWorktree?: boolean }) {
-    const threadIds = await requireParkable(threadId, includeWorktree);
+  /** Settles a thread and the threads below its row, all or none. */
+  async function settle({ threadId, below }: { threadId: string; below?: string[] }) {
+    // Attention that comes while bb answers is newer than this time, so it brings the thread back.
+    const settledAt = Date.now();
+    const threadIds = await requireParkable(threadId, below);
     // Settling clears any snooze: they are two answers to the same
     // question, and holding both would make the shelf order ambiguous.
-    const settledAt = Date.now();
     db.transaction(() => {
       for (const id of threadIds)
         write({ threadId: id, settledAt, snoozedUntil: null, snoozedAt: null });

@@ -268,7 +268,10 @@ main thread for a worktree
 ```
 
 Pinned children raise their worktree into Pinned. Snoozed and Settled state
-stays per thread. A group stays in Inbox while any member has active work.
+stays per thread. A tree stays in Inbox while any thread in it is unsettled.
+Settle on a row with threads below it settles all of them, also those in the
+worktrees that it started, and shows their number. It also ends their snoozes.
+The menu does not offer Settle while one of them has live work or waits for you.
 
 A row below the thread header shows parent and child chips. PR badges read
 bb's GitHub PR Status plugin; a branch without a PR has no badge.

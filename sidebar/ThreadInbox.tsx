@@ -278,6 +278,12 @@ export function ThreadInbox({
         : found(node.children) ||
           (openBranches[thread.id] ?? holdsSelection(node));
     const below = subtree(node).slice(1);
+    // The row stays on the shelf of its most active thread, so Settle covers them all.
+    const settles = [
+      ...new Map(
+        [thread, ...below.map((n) => n.thread), ...(ownsWorktree ? group.members : [])].map((t) => [t.id, t]),
+      ).values(),
+    ];
     return (
       <ThreadCard
         key={thread.id}
@@ -300,7 +306,7 @@ export function ThreadInbox({
           anchorSelection(thread.id, id);
           setExpansion({ selection: thread.id, group: id });
         }}
-        onSettle={() => lifecycle.settle(thread.id, ownsWorktree)}
+        onSettle={() => lifecycle.settle(thread.id, settles.slice(1).map((t) => t.id))}
         onSnooze={(until) => lifecycle.snooze(thread.id, until)}
         onMakeMain={
           group.worktree &&
@@ -313,11 +319,10 @@ export function ThreadInbox({
           ownsWorktree || below.length > 0
             ? {
                 count: below.length + 1,
-                settlesAll: ownsWorktree && group.members.length > 1,
-                canSettle: ownsWorktree
-                  ? group.shelf !== "settled" &&
-                    group.members.every(lifecycle.canPark)
-                  : shelf === "active" && lifecycle.canPark(thread),
+                settles: settles.length,
+                canSettle:
+                  settles.every(lifecycle.canPark) &&
+                  settles.some((t) => lifecycle.shelfFor(t) !== "settled"),
                 expanded: open,
                 toggle: () => {
                   if (depth > 0) {

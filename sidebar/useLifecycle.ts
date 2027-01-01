@@ -33,7 +33,7 @@ export interface LifecycleApi {
   shelfFor(thread: PluginSidebarThread): ThreadShelf;
   canPark(thread: PluginSidebarThread): boolean;
   wakeAtFor(thread: PluginSidebarThread): number | null;
-  settle(threadId: string, includeWorktree?: boolean): void;
+  settle(threadId: string, below: string[]): void;
   unsettle(threadId: string): void;
   snooze(threadId: string, snoozedUntil: number): void;
   unsnooze(threadId: string): void;
@@ -115,12 +115,12 @@ export function useLifecycle(
     const mutate = async (
       method: "settle" | "unsettle" | "unsnooze",
       threadId: string,
-      includeWorktree?: boolean,
+      below: string[] = [],
     ) => {
       try {
         await rpc.call(method, {
           threadId,
-          ...(includeWorktree ? { includeWorktree } : {}),
+          ...(below.length > 0 ? { below } : {}),
         });
         await refresh();
       } catch {
@@ -133,8 +133,8 @@ export function useLifecycle(
         resolveShelf(rows.get(thread.id), signalsFor(thread), now),
       canPark: (thread) => canPark(signalsFor(thread)),
       wakeAtFor: (thread) => rows.get(thread.id)?.snoozedUntil ?? null,
-      settle: (threadId, includeWorktree) =>
-        void mutate("settle", threadId, includeWorktree),
+      settle: (threadId, below) =>
+        void mutate("settle", threadId, below),
       unsettle: (threadId) => void mutate("unsettle", threadId),
       unsnooze: (threadId) => void mutate("unsnooze", threadId),
       snooze: (threadId, snoozedUntil) => {

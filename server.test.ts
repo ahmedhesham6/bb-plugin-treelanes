@@ -55,7 +55,7 @@ function sdkFor(threads: ReturnType<typeof worktreeThread>[]) {
     threads: {
       get: async ({ threadId }: { threadId: string }) =>
         threads.find((thread) => thread.id === threadId)!,
-      list: async () => threads,
+      list: async ({ threadIds }: { threadIds?: readonly string[] } = {}) => threads.filter(({ id }) => !threadIds || threadIds.includes(id)),
       interactions: {
         list: async () => [],
       },
