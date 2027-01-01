@@ -33,6 +33,9 @@ worktrees.
   results bound to the current task and the current files.
 - **Your model for each step.** The [task map](#settings) sets the harness,
   model, and effort for each step of each task kind.
+- **Teams on a step.** A step can have a team, from two agents to tens, on any
+  harness and model. The members write to each other directly and share tasks.
+  You read and join their talk in the card's [Team tab](#teams).
 - **A sidebar for worktrees.** Each worktree shows as one main thread, with its
   other threads below it.
 - **Recovery after failures.** The board saves each step, retries a failed turn
@@ -113,7 +116,8 @@ in step with `package.json`.
 ![The full Treelanes board, from Tickets to Done](docs/images/board.png)
 
 The board shows one card per Git worktree, with the worktree's Unsettled
-Threads. All threads in a worktree share its stage. A card leaves the board
+Threads. All threads in a worktree share its stage. The card and its threads
+show the same status icons as the sidebar. A card leaves the board
 when all its threads are settled; new work or attention brings a thread back.
 
 A hand move comes from a drag or `bb treelanes move`:
@@ -150,13 +154,43 @@ opens the full thread. The board also has search, All, Active, and Attention
 views, a New work action, stage buttons in the thread pane, and a small-screen
 layout.
 
+## Teams
+
+A swarm works as a team. In Workflow, each step has one worker, and a team only
+when you ask for one. The step's worker is the lead; each other member is its
+own thread with one responsibility. The plan can name the members, and you, the
+lead or any member can add or remove them while the step runs.
+
+![The Team tab: two members agree on an export in the talk, and the member list shows one responsibility each](docs/images/team.png)
+
+Open the Team tab on a Worktree Card to:
+
+- read the talk and write to one member, a group, or all. Your text reaches the
+  member's thread, also when it is idle.
+- see each member's state, harness and model, and add or remove members.
+- see how many shared tasks are done, and give or end one.
+
+An idle member costs nothing. A lead that waits for its members shows "Waiting
+for team", which is normal. The card moves after the lead's Completion Receipt,
+when no member works.
+
+Review steps can also run at the same time when you ask for it: adjacent steps with one `parallel`
+name each have their own worker and receipt, and the card waits for all of them.
+
+Members share the card's worktree and its files. The rules are in
+[docs/delivery.md](docs/delivery.md#teams).
+
 ## Sidebar
 
-<img src="docs/images/sidebar.png" alt="The Treelanes sidebar with one main thread per worktree and a child thread below its main thread" width="320">
+<img src="docs/images/sidebar.png" alt="The Treelanes sidebar: a main thread, its Setup Step threads below it, and the nine members of a team below their lead" width="272">
 
-One main thread per Git worktree. Select a main thread to show its children.
-Select another worktree to collapse the previous group. Selecting a child keeps
-its group open. A Worktree Card has three lines, as in T3 Code: the project
+One main thread per Git worktree, and all threads that come from it in one tree
+below it: a team below its lead, a lead below the main thread, and a worktree
+that a thread started below that thread. A row with threads below it has a
+number and an arrow that fold them, and its status then covers them all. Pin a
+worktree to keep it as a row of its own. Select a main thread to show its
+children. Select another main thread to collapse the previous group. Selecting a
+child keeps its group open. A Worktree Card has three lines, as in T3 Code: the project
 and the age or the most urgent status (Input, Failed, Working, then Done,
 with a count when more than one thread shares it); the title; and the
 agent, branch, PR badge and thread count. The sidebar reveals hidden agent children in the
@@ -192,9 +226,30 @@ Open Settings → Plugins → Treelanes.
 
 ![The task map in Settings, with a harness, model and effort for each step](docs/images/task-map.png)
 
+- **How new tasks run**: the mode of each new task.
+  - **Workflow** (default): the fixed steps of the task's kind, with one worker
+    for each step.
+  - **Swarm**: one step. You choose the model of the lead; the lead decides how
+    many agents to start, on which harness and model, and in which order. The
+    checks and main skills of the fixed steps still apply, and an agent who
+    wrote none of the code does the review.
+
+  Say "use swarm" or "use workflow" in a request to choose for one task. A
+  task keeps its mode when you change the setting.
+- **Task map, Swarm rows**:
+  - **Lead**: the main model.
+  - **Workers**: the models that the lead starts agents on, any number on each.
+    With no row, it picks from all models.
+  - **Reviewers**: each swarm starts one agent for each row. Rows can repeat a
+    harness or a model, for example three on Claude Code and one on Codex. A
+    row whose harness is not available is left out.
+
+  ![The Swarm rows of the task map: a lead, two workers, and three reviewers of which two are on Claude Code](docs/images/swarm.png)
+
 - **Task map**: one row for each template step of each task kind (feature,
   bug fix, refactor, perf), plus rows for the orchestrator and automatic
   titles. Each row picks a harness, model, and effort from the live catalogs.
+  Open a kind to see its steps, and a step to see its checks and skills.
 
   ```text
   plan a template step

@@ -11,7 +11,7 @@ Treelanes is one bb plugin with a board and a sidebar for Git Worktrees.
 **Main Thread**: The saved thread that represents a Git Worktree in the sidebar. It remains the main thread when other threads start or finish work.
 _Avoid_: core thread, root card
 
-**Child Row**: Another thread in the same Git Worktree, shown below its Main Thread. This display does not change the thread's actual parent.
+**Child Row**: A thread shown below another one in the sidebar: below its parent, or below the Main Thread of its worktree when its parent is not there. The Main Thread of a Git Worktree that another thread started is also a Child Row of that thread, unless it is pinned. This display does not change the thread's actual parent.
 
 **Settled Thread**: A thread the user placed in Settled, with no newer attention or live work. Treelanes stores this state. Settled Threads do not appear on the board. An agent settles threads with `bb treelanes settle <thread-id ...>`.
 _Avoid_: archive, which is a bb action that hides the thread everywhere
@@ -48,6 +48,26 @@ _Avoid_: GitHub Actions artifact
 **Task Setup**: The saved list of steps and reasons chosen for one Saved Task. It can add or remove future work as findings change.
 
 **Setup Step**: One worker assignment with a stable ID, Worktree Stage, instructions, checks, and execution choices. Several Setup Steps can use the same Worktree Stage.
+
+**Team**: The Team Members of one Setup Step and its lead, who work at the same time, each with one responsibility, and write to each other directly. It ends with its step. Its talk stays readable.
+_Avoid_: crew
+
+**Mode**: How the board does one Saved Task: **Workflow**, the template steps of its task kind with one worker each, or **Swarm**, one Setup Step named `work` whose Lead decides the Team and the order. The setting gives it to each new task; the user can choose another one for one task. A task keeps its mode when the setting changes.
+
+**Reviewer row**: One entry of the Reviewers list in the Swarm settings. Each swarm starts one Team Member for each row; rows can repeat a harness or a model. A **worker row** is only a choice that the Lead can use, any number of times.
+
+**Lead**: The Stage Owner of a step that has a Team. It submits the Completion Receipt. Messages between members do not pass through it.
+
+**Team Member**: A thread in a Team, on any harness and model. The plan, the user, the lead or another member can start it or let an existing thread join, and it can leave while the step runs. An idle member costs nothing.
+
+**Shared Task**: One piece of a Team's work that a member creates, claims or gives to another. It can wait for other Shared Tasks. It is not a Saved Task.
+
+**Waiting for team**: The state of an idle lead while a member works. It is normal: the board sends no continuation and reports no fault.
+
+**Team tab**: The view on a Worktree Card where the user reads the talk of a Team, writes in it, and sees its members and Shared Tasks.
+
+**Parallel Group**: Two or more adjacent Setup Steps of one Worktree Stage that run at the same time in one Git Worktree. Each step has its own worker and Completion Receipt. The first step's worker is the Stage Owner. The card moves on when every step has a receipt for the current files and Saved Task. When files change after a receipt, the board wakes that step's worker to check the change. PR Watch is never in a Parallel Group.
+_Avoid_: team, which is several workers in one Setup Step
 
 **Execution Choice**: The bb provider, model, supported reasoning effort, selected skill references, and reason for one Setup Step. The provider selects the harness. The board stores the resolved choice before dispatch.
 

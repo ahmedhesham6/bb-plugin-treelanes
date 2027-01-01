@@ -2181,3 +2181,136 @@ describe("Setup Step titles", () => {
     expect(await titles(next.harness)).toEqual([{ threadId: quality!.id, original: quality!.title, generated: stepTitles.quality }]);
   });
 });
+
+describe("swarm mode", () => {
+  const member = (name: string) => ({ name, responsibility: "Try to break the change.", providerId: "claude-code", model: "small", reasoningLevel: "low" });
+  const plan = (team: object[] = [], kind: "feature" | "bug-fix" = "feature") => ({ summary: "Swarm", steps: kindTemplate({ kind, mode: "swarm", deliveryTarget: "pr" }).map(({ skills, ...step }) =>
+    ({ ...step, ...(step.id === "work" ? { team } : {}), execution: { providerId: "codex", model: "large", reasoningLevel: "high", skills, reason: "Fits." } })) });
+  async function swarm(settings: Record<string, string | boolean> = {}, choices: object = {}) {
+    const t = await setup(false, { useInitiatingThread: true, mode: "swarm", ...settings });
+    t.root.providerId = "codex";
+    const ids = [...plan().steps, ...plan([], "bug-fix").steps].flatMap(step => step.execution.skills);
+    t.harness.inspection.sdk.stub("skills.list", async () => ({ skills: [...new Set(ids)].map(id => ({ id, name: id, filePath: `/skills/${id}/SKILL.md`,
+      description: "Shipped", manageable: false, pluginId: "treelanes", provider: null, registrySkillId: null, scope: "plugin" })) }) as never);
+    t.harness.inspection.sdk.stub("providers.list", async () => [{ id: "codex", displayName: "Codex", available: true }, { id: "claude-code", displayName: "Claude", available: true }] as never);
+    await t.harness.behavior.callRpc("saveTaskMap", { choices });
+    const call = (name: string, input: object, threadId = t.root.id) => t.harness.behavior.callAgentTool(name, input, { ...t.agent, threadId });
+    return { ...t, call, apply: (setup: object) => call("treelanes_apply_setup", { setup }),
+      deliver: async (task: object = {}, stage = "tdd") => JSON.parse(String(await call("treelanes_deliver", { stage, task: { ...t.task, kind: "feature", deliveryTarget: "pr", ...task } }))) as { requestId?: number; id?: number } };
+  }
+  const reviewer = { "swarm/reviewer-1": { providerId: "claude-code", model: "small" } };
+
+  it("keeps Workflow as the mode of an install with no setting", async () => {
+    const plain = await setup(false, { useInitiatingThread: true });
+    await plain.harness.behavior.callAgentTool("treelanes_deliver", { stage: "tdd", task: { ...plain.task, kind: "feature" } }, plain.agent);
+    expect((await plain.context()).task.mode).toBe("workflow");
+  });
+
+  it.each([
+    { setting: "swarm", asked: undefined, mode: "swarm" }, { setting: "swarm", asked: "workflow", mode: "workflow" }, { setting: "workflow", asked: "swarm", mode: "swarm" },
+  ])("with the setting $setting and the request $asked runs as $mode, also after the setting changes", async ({ setting, asked, mode }) => {
+    const t = await swarm({ mode: setting }, { "swarm/work": { providerId: "codex", model: "large" } });
+    const first = await t.deliver(asked ? { mode: asked } : {});
+    await t.harness.behavior.setSettings({ mode: setting === "swarm" ? "workflow" : "swarm" });
+    expect((await t.deliver(asked ? { mode: asked } : {})).id).toBe(first.requestId);
+    expect(await t.context()).toMatchObject({ task: { mode }, stepChoices: mode === "swarm" ? { work: { providerId: "codex", model: "large" } } : {} });
+  });
+
+  it("starts the lead and each agent from Settings, and leaves out a harness that cannot run", async () => {
+    const t = await swarm({}, { ...reviewer, "swarm/reviewer-2": { providerId: "signed-out" } });
+    await t.deliver();
+    expect(t.sends.length).toBe(1);
+    await expect(t.apply(plan())).rejects.toThrow('Add a reviewer with {"providerId":"claude-code","model":"small"} to the team of step "work"');
+    await t.apply(plan([member("reviewer")]));
+    await t.idle();
+    expect(t.requests.map(row => [row.providerId, row.model])).toEqual([["codex", "large"], ["claude-code", "small"]]);
+  });
+
+  it("starts two reviewers on one harness and shows the lead the models for workers", async () => {
+    const row = { providerId: "claude-code", model: "small" };
+    const workers = [{ providerId: "codex", model: "small" }, { providerId: "codex", model: "large", reasoningLevel: "high" }];
+    const t = await swarm({}, { "swarm/reviewer-1": row, "swarm/reviewer-2": row, "swarm/worker-1": workers[0], "swarm/worker-2": workers[1] });
+    await t.deliver();
+    await expect(t.apply(plan([member("one")]))).rejects.toThrow("one Team Member for each reviewer row");
+    await t.apply(plan([member("one"), member("two")]));
+    await t.idle();
+    expect(t.requests.map(request => request.providerId)).toEqual(["codex", "claude-code", "claude-code"]);
+    expect((await t.context()).swarmWorkers).toEqual(workers);
+  });
+
+  it("does not need an agent whose harness cannot load its models", async () => {
+    const t = await swarm({}, { "swarm/reviewer-1": { providerId: "claude-code" } });
+    const models = await t.bb.sdk.providers.models({ providerId: "codex" });
+    t.harness.inspection.sdk.stub("providers.models", async (input?: { providerId?: string }) => (input?.providerId === "claude-code" ? { ...models, models: [], modelLoadError: { message: "Sign in" } } : models) as never);
+    expect(await t.harness.behavior.callRpc("getTaskMap", {})).toMatchObject({ problems: [{ slot: "swarm/reviewer-1" }] });
+    await t.deliver();
+    await t.apply(plan());
+  });
+
+  it("plans with every agent from Settings when the live catalog does not answer", async () => {
+    const t = await swarm({}, reviewer);
+    t.harness.inspection.sdk.stub("providers.list", async () => { throw new Error("HTTP 503"); });
+    await t.deliver();
+    expect(JSON.stringify(t.sends.at(-1))).toContain("claude-code");
+    await expect(t.apply(plan())).rejects.toThrow("HTTP 503");
+  });
+
+  it("holds the work step to the stage checks of TDD, Quality and Simplify", async () => {
+    const t = await swarm();
+    await t.deliver({ stageChecks: { quality: ["Full suite passes"], simplify: ["Bundle under 1 MB"] } });
+    await t.apply(plan());
+    await t.idle();
+    expect((await t.context()).requiredChecks).toEqual(expect.arrayContaining(["API regression", "Full suite passes", "Bundle under 1 MB"]));
+  });
+
+  it("starts no swarm past TDD: the setting gives a workflow and a request for one fails", async () => {
+    const t = await swarm();
+    await expect(t.deliver({ mode: "swarm" }, "quality")).rejects.toThrow("A swarm starts at TDD.");
+    await t.deliver({}, "pr");
+    expect((await t.context()).task.mode).toBe("workflow");
+  });
+
+  it("keeps the mode that the task had before delivery", async () => {
+    const t = await swarm({ mode: "workflow", startInDesign: true });
+    await t.call("treelanes_move_card", { stage: "design" });
+    await t.call("treelanes_set_task", { ...t.task, kind: "feature", deliveryTarget: "pr", mode: "swarm" });
+    await t.deliver({}, "design");
+    expect((await t.context()).task.mode).toBe("swarm");
+  });
+
+  it("keeps kind and mode when an update leaves them out, and fixes the mode once a plan is saved", async () => {
+    const t = await swarm();
+    await t.deliver({ kind: "bug-fix" });
+    await t.apply(plan([], "bug-fix"));
+    await t.idle();
+    const { kind: _kind, mode: _mode, ...rest } = (await t.context()).task;
+    await t.call("treelanes_set_task", { ...rest, decisions: ["More"] }, t.threads[1]!.id);
+    expect((await t.context()).task).toMatchObject({ kind: "bug-fix", mode: "swarm", decisions: ["More"] });
+    await expect(t.call("treelanes_set_task", { ...rest, mode: "workflow" }, t.threads[1]!.id)).rejects.toThrow("The mode is fixed after the plan is saved.");
+  });
+
+  it("refuses extra steps in the first plan and asks for the agents from Settings in a manual one", async () => {
+    const t = await swarm({}, reviewer);
+    await t.deliver();
+    const [work, pr] = plan([member("reviewer")]).steps;
+    await expect(t.apply({ summary: "x", steps: [work, { ...work, id: "extra" }, pr] })).rejects.toThrow('Remove step "extra". A swarm task has only the steps work, pr');
+    const manual = await swarm({}, reviewer);
+    await manual.call("treelanes_move_card", { stage: "tdd" });
+    await expect(manual.call("treelanes_set_task", { ...manual.task, kind: "feature", deliveryTarget: "pr", mode: "swarm", setup: plan() })).rejects.toThrow("Add a reviewer");
+  });
+
+  it("does not order the agents from Settings again in Plan Recovery", async () => {
+    const t = await swarm({}, reviewer);
+    await t.deliver();
+    expect(JSON.stringify(t.sends.at(-1))).toContain("a team with one reviewer for each");
+    await t.apply(plan([member("reviewer")]));
+    await t.idle();
+    const lead = t.threads[1]!;
+    await t.call("treelanes_recover", { reason: "The approach failed", nextAction: "Use another approach in src/api.ts" }, lead.id);
+    await t.harness.behavior.emitThreadEvent("thread.idle", { thread: lead, lastAssistantText: "x" });
+    await t.harness.behavior.runSchedule("reconcile-worktrees");
+    const prompt = JSON.stringify(t.sends.at(-1));
+    expect(prompt).toContain("Keep the completed steps and the saved team");
+    expect(prompt).not.toContain("a team with one reviewer for each");
+  });
+});

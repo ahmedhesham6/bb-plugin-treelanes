@@ -13,7 +13,8 @@ export const stageContinuationMigration = `CREATE TABLE worktree_stage_continuat
 export function createStageContinuation(bb: BbPluginApi, db: Db, disposed: () => boolean) {
   const read = (assignment: string) => db.prepare("SELECT status, error FROM worktree_stage_continuations WHERE assignment = ? ORDER BY rowid DESC LIMIT 1")
     .get(assignment) as { status: string; error: string | null } | undefined;
-  async function resume(threadId: string, environmentId: string, stage: string, assignment: string, eligible: () => boolean, runsCommand = false) {
+  async function resume(threadId: string, environmentId: string, stage: string, assignment: string, eligible: () => boolean, runsCommand = false,
+    message = `Continue this ${stage} step in the same thread; its normal turn ended without a receipt. Read fresh treelanes_get_context, finish the remaining work, and submit actual check evidence. For a blocker or nextAction, read /delivery's references/recovery.md.`) {
     if (disposed() || !eligible()) return;
     const worker = await bb.sdk.threads.get({ threadId });
     if (!worker || worker.status !== "idle" || worker.archivedAt || worker.deletedAt || worker.environmentId !== environmentId) return;
@@ -23,7 +24,7 @@ export function createStageContinuation(bb: BbPluginApi, db: Db, disposed: () =>
     if (!last?.id || last.type !== "turn/completed" || last.data.status !== "completed" || disposed() || !eligible()) return;
     // The harness wakes the worker when its background command ends. A command that never ends, such as a dev server, stops holding this after a while.
     if (runsCommand && Date.now() - last.createdAt < BACKGROUND_WAIT_MS) return;
-    await sendOnce(threadId, last.id, assignment, `${DELIVERY_SKILL_INSTRUCTION}\nContinue this ${stage} step in the same thread; its normal turn ended without a receipt. Read fresh treelanes_get_context, finish the remaining work, and submit actual check evidence. For a blocker or nextAction, read /delivery's references/recovery.md.`, eligible);
+    await sendOnce(threadId, last.id, assignment, `${DELIVERY_SKILL_INSTRUCTION}\n${message}`, eligible);
   }
 
   async function sendOnce(threadId: string, turnId: string, assignment: string, text: string, eligible: () => boolean) {
@@ -59,5 +60,8 @@ export function createStageContinuation(bb: BbPluginApi, db: Db, disposed: () =>
     await sendOnce(orchestratorId, key, `help:${assignment}`,
       `${DELIVERY_SKILL_INSTRUCTION}\nYou are the persistent task orchestrator. This is a child-blocker review; read /delivery's references/orchestration.md. Read fresh treelanes_get_context and the output of child ${workerId}, then guide that existing child.\nRecorded blocker: ${reason.slice(0, 4096)}`, eligible);
   }
-  return { resume, read, help };
+  /** How many messages the assignments that start with this prefix have used. */
+  const count = (prefix: string) => (db.prepare("SELECT COUNT(*) AS n FROM worktree_stage_continuations WHERE substr(assignment, 1, length(?)) = ?")
+    .get(prefix, prefix) as { n: number }).n;
+  return { resume, read, help, count };
 }

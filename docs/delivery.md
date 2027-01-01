@@ -86,6 +86,8 @@ type SetupStep = {
   stage: "tdd" | "quality" | "simplify" | "pr";   // a stage can repeat
   instructions: string;
   checks: string[];             // at least one, except PR Watch
+  parallel?: string;            // adjacent steps with one name run together
+  team?: TeamMember[];          // members who work with this step's worker
   execution: {                  // the Execution Choice
     providerId: string;         // the harness
     model: string;              // from the live catalog of that harness
@@ -102,6 +104,14 @@ type SetupStep = {
 - Saved task map choices bind the template steps that have not started. A
   `stepChoices` entry in the Saved Task replaces the choice for one step of
   that task. The [README](../README.md#settings) describes the task map.
+- A Saved Task with `mode: "swarm"` has the template step `work`, then PR Watch
+  for a PR target. `work` has the checks and main skills of the kind's fixed
+  steps, or of a feature without a kind. The first plan must give `work` a Team
+  Member for each reviewer row of the task map that can run, also when two rows
+  are the same. The lead reads the worker rows as `swarmWorkers` in context.
+  A task gets its mode from the setting at delivery
+  and keeps it. The setting does not start a swarm for a task that is delivered
+  past TDD. `stageChecks` for TDD, Quality and Simplify all apply to `work`.
 - The board stores the resolved choice before dispatch.
   `execution.selectedSkills` holds skill references from board context. It
   limits no tools; the existing permission settings apply.
@@ -120,6 +130,57 @@ type SetupStep = {
 Checked Setup is an example, not an approval or a receipt for new files. A PR
 setup joins the list only after a verified matching merge, and Done needs the
 setup to finish.
+
+### Parallel Groups
+
+Steps run one after the other. When the user asks for it, adjacent steps of one
+stage share a `parallel` name and run at the same time, for example the strict
+review and the bug hunt. `parallel-steps.ts` holds the
+rules.
+
+- Each step keeps its own worker, Execution Choice, checks, receipt, Blocked
+  Attempt and retries. The first step's worker is the Stage Owner.
+- The card moves when every step has a receipt for the current Saved Task and
+  files. When a file changes after a receipt, the board wakes that step's worker
+  once per change to check it, at most ten times.
+- The workers are in one team, so they can agree who edits which files.
+- PR Watch is never in a group.
+
+### Teams
+
+A step can have a `team` of up to 100 planned members, and members can join or
+leave while it runs. `team-contract.ts` holds the schemas and `team.ts` the
+rules. Workers learn their part from
+[references/team.md](../skills/delivery/references/team.md).
+
+- The step's worker is the lead and stays the only Stage Owner. The board starts
+  the planned members after the lead has started, in the same worktree. A member
+  takes each execution field it does not name from the lead.
+- A member's turns do not notify its parent thread. Members write to each other.
+- The board saves a message before it sends it. A reader gets all its waiting
+  messages as one input. A message waits while the card is paused, while the
+  reader's thread has not started, and after the user stopped that thread; a
+  message from the user goes to a stopped thread too.
+- After a failed send the reader's messages wait together, 30 seconds longer
+  after each try. Before the next send the board looks in the reader's thread,
+  so a message whose reply was lost arrives once. After five failed sends, or
+  when the thread did not start or is archived or deleted, or the member left,
+  the Team tab shows the message as failed and the sender gets a message about
+  it.
+- A thread in more than one team says which team it means with `environmentId`.
+- A member start gets three attempts. The board first looks for a thread that a
+  lost response left. A failed turn of a member or of the lead gets the
+  Same-thread Retry, also while others work. The board tells the lead once when
+  a member cannot go on, and when it does not know if a retry started.
+- While a member starts, works, waits for the user or waits for a retry, the card
+  does not move, also not by the user or the lead, and an idle lead is not a
+  fault. When no member works and no receipt exists, the lead gets the usual
+  bounded continuation. A new message to a thread of the team
+  starts its count again, up to ten in one step.
+- When a member changes files after the lead's receipt, the board wakes the lead
+  to check them and submit a new receipt, at most ten times.
+- Plan Recovery keeps the team of the active step. Every other step change ends
+  the team; its talk stays readable.
 
 ## Start a task
 

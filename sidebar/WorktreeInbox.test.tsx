@@ -60,7 +60,7 @@ afterEach(cleanup);
 it("settles all threads from the main menu and only one from a child menu", async () => {
   const view = mount("b");
   for (const [id, label, input] of [
-    ["b", "Settle all threads", { threadId: "b", includeWorktree: true }],
+    ["b", "Settle all threads in this worktree", { threadId: "b", includeWorktree: true }],
     ["b-child", "Settle thread", { threadId: "b-child" }],
   ] as const) {
     fireEvent.pointerDown(await screen.findByRole("button", { name: `Actions for ${id}` }),
@@ -502,4 +502,81 @@ it("keeps a Child Row's menu button shown while its menu is open", async () => {
   await waitFor(() =>
     expect(button.parentElement!.classList.contains("opacity-0")).toBe(true),
   );
+});
+
+const nest = (over: object = {}) => renderSlot(slot, { ...props, activeThreadId: null, ...over }, {
+  sidebarThreads: { status: "ready", projects: [project("project", "Project")], threads: [
+    fixture("lead", "one"), fixture("side", "two", { parentThreadId: "lead", title: "Checkout bug" }), fixture("third", "three", { parentThreadId: "lead" })] },
+  rpc: {
+    listGroups: () => ({ mains: [], preferred: [], order: [] }), listOrder: () => ({ rows: [] }), listLifecycle: () => ({ rows: [] }),
+    saveMain: () => ({ ok: true }), saveGroupOrder: () => ({ ok: true }),
+  },
+});
+
+it("shows the row that a search found inside a folded branch", async () => {
+  nest({ searchQuery: "checkout" });
+  expect(await screen.findByRole("link", { name: "Checkout bug" })).toBeDefined();
+});
+
+it("changes the order of worktrees below one thread", async () => {
+  const view = nest({ activeThreadId: "lead" });
+  const names = () => screen.getAllByRole("link").map((link) => link.getAttribute("aria-label")).filter((name) => ["Checkout bug", "third"].includes(name!));
+  await screen.findByRole("link", { name: "third" });
+  const [first, second] = names();
+  fireEvent.pointerDown(screen.getByRole("button", { name: `Actions for ${second}` }), { button: 0, ctrlKey: false });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Move up" }));
+  const id = (name: string | null | undefined) => JSON.stringify(["project", name === "third" ? "three" : "two"]);
+  await waitFor(() => expect(view.rpcCalls).toContainEqual({ method: "saveGroupOrder", input: { groupIds: [id(second), id(first)] } }));
+});
+
+it("folds a team below its lead, opens it on selection, and nests a worktree that a thread started", async () => {
+  const team = [
+    fixture("main", "one"),
+    fixture("lead", "one", { parentThreadId: "main" }),
+    fixture("parser", "one", { parentThreadId: "lead", hasPendingInteraction: true }),
+    fixture("side", "two", { parentThreadId: "main" }),
+    fixture("side-child", "two", { parentThreadId: "side" }),
+  ];
+  const open = (activeThreadId: string) => ({
+    ...props,
+    activeThreadId,
+  });
+  const view = renderSlot(slot, open("main"), {
+    sidebarThreads: { status: "ready", threads: team, projects: [project("project", "Project")] },
+    rpc: {
+      listGroups: () => ({ mains: [], preferred: [], order: [] }),
+      listOrder: () => ({ rows: [] }),
+      listLifecycle: () => ({ rows: [] }),
+      saveMain: () => ({ ok: true }),
+      settle: () => ({ ok: true }),
+    },
+  });
+  const shown = () => screen.getAllByRole("link").map((link) => link.getAttribute("aria-label")).filter((name) => team.some((t) => t.id === name));
+  await screen.findByRole("link", { name: "lead" });
+  expect(shown()).toEqual(["main", "lead", "side"]);
+  // The folded row says what is below it.
+  const lead = screen.getByRole("link", { name: "lead" }).closest("li")!;
+  expect(within(lead).getByText("Input")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Expand lead" }));
+  expect(shown()).toEqual(["main", "lead", "parser", "side"]);
+  fireEvent.click(screen.getByRole("button", { name: "Collapse lead" }));
+  expect(shown()).toEqual(["main", "lead", "side"]);
+  const Component = slot.component;
+  view.rerender(<Component {...open("parser")} />);
+  await waitFor(() => expect(shown()).toEqual(["main", "lead", "parser", "side"]));
+  view.rerender(<Component {...open("side-child")} />);
+  await waitFor(() => expect(shown()).toEqual(["main", "lead", "side", "side-child"]));
+  // A nested worktree still settles as one worktree.
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Actions for side" }), { button: 0, ctrlKey: false });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Settle all threads in this worktree" }));
+  await waitFor(() => expect(view.rpcCalls).toContainEqual({ method: "settle", input: { threadId: "side", includeWorktree: true } }));
+});
+it("opens the Settled shelf when a search finds a thread on it", async () => {
+  const row = (threadId: string) => ({ threadId, settledAt: 5, snoozedUntil: null, snoozedAt: null });
+  renderSlot(slot, { ...props, activeThreadId: null, searchQuery: "checkout" }, {
+    sidebarThreads: { status: "ready", projects: [project("project", "Project")], threads: [
+      fixture("other", "one"), fixture("old", "two", { title: "Checkout bug" })] },
+    rpc: { listGroups: () => ({ mains: [], preferred: [], order: [] }), listOrder: () => ({ rows: [] }), listLifecycle: () => ({ rows: [row("old")] }), saveMain: () => ({ ok: true }) },
+  });
+  await screen.findByRole("link", { name: "Checkout bug" });
 });

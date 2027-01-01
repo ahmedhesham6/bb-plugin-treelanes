@@ -26,7 +26,8 @@
         "mark": "./assets/icon.svg",
         "circle-dashed": "./assets/circle-dashed.svg",
         "status-working": "./assets/status-working.svg",
-        "idea": "./assets/idea.svg"
+        "idea": "./assets/idea.svg",
+        "team": "./assets/team.svg"
       }
     },
     "server": "./server.ts",

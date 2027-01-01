@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { checkNameSchema } from "./delivery-plan";
 import { stepExecutionSchema } from "./step-execution";
+import { stepTeamSchema } from "./team-contract";
 
 const stepIdSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 
@@ -11,6 +12,9 @@ export const setupStepSchema = z.object({
   instructions: z.string().trim().min(1).max(4096),
   checks: z.array(checkNameSchema).max(64),
   execution: stepExecutionSchema,
+  team: stepTeamSchema.optional(),
+  parallel: stepIdSchema.optional()
+    .describe("Only when the user asks for steps at the same time, else omit it. Name of a Parallel Group. Two or more adjacent steps of one stage with the same name run at the same time in this worktree. The card moves on when each has a current receipt."),
 }).strict();
 
 export const setupPlanSchema = z.object({
@@ -29,6 +33,19 @@ export const setupPlanSchema = z.object({
   if (plan.steps.some(step => step.stage !== "pr" && step.checks.length === 0)) {
     ctx.addIssue({ code: "custom", message: "Each implementation step needs a clear check." });
   }
+  for (const name of new Set(plan.steps.flatMap(step => step.parallel ?? []))) {
+    const indexes = plan.steps.flatMap((step, index) => step.parallel === name ? [index] : []);
+    const group = indexes.map(index => plan.steps[index]!);
+    if (group.length < 2 || indexes.at(-1)! - indexes[0]! !== group.length - 1 ||
+        group.some(step => step.stage === "pr" || step.stage !== group[0]!.stage)) {
+      ctx.addIssue({ code: "custom", message: `Parallel Group ${JSON.stringify(name)} needs at least two adjacent steps of one stage, and never PR Watch.` });
+    }
+    // The steps of a group share one team, whose workers take their step IDs as names.
+    const names = group.flatMap(step => [step.id, ...(step.team ?? []).map(member => member.name)]);
+    if (new Set(names).size !== names.length) {
+      ctx.addIssue({ code: "custom", message: `The steps and Team Members of Parallel Group ${JSON.stringify(name)} need different names.` });
+    }
+  }
 });
 
 export type SetupPlan = z.infer<typeof setupPlanSchema>;
@@ -38,14 +55,24 @@ export function activeSetupStep(plan: SetupPlan | undefined, id: string | null |
   return plan?.steps.find(step => step.id === id) ?? null;
 }
 
+/** The steps that run at the same time as this one, itself included, in plan order. A step outside a Parallel Group is alone. */
+export function parallelGroup(plan: SetupPlan | undefined, id: string | null | undefined): SetupStep[] {
+  const index = plan?.steps.findIndex(step => step.id === id) ?? -1;
+  if (!plan || index < 0) return [];
+  const name = plan.steps[index]!.parallel;
+  return name ? plan.steps.filter(step => step.parallel === name) : [plan.steps[index]!];
+}
+
 export function nextSetupStep(plan: SetupPlan, id: string | null | undefined) {
   if (!id) return plan.steps[0] ?? null;
-  const index = plan.steps.findIndex(step => step.id === id);
-  if (index < 0) throw new Error("The active setup step is missing from the plan.");
+  const last = parallelGroup(plan, id).at(-1);
+  if (!last) throw new Error("The active setup step is missing from the plan.");
+  const index = plan.steps.indexOf(last);
   return plan.steps[index + 1] ?? null;
 }
 
-export function validateSetupRevision(previous: SetupPlan | undefined, next: SetupPlan | undefined, id: string | null | undefined, stage: string, started: boolean) {
+export function validateSetupRevision(previous: SetupPlan | undefined, next: SetupPlan | undefined, id: string | null | undefined, stage: string, started: boolean,
+  startedParallel: ReadonlySet<string> = new Set()) {
   if (id) {
     const oldIndex = previous?.steps.findIndex(step => step.id === id) ?? -1;
     const newIndex = next?.steps.findIndex(step => step.id === id) ?? -1;
@@ -57,6 +84,14 @@ export function validateSetupRevision(previous: SetupPlan | undefined, next: Set
     }
     if (started && JSON.stringify(previous!.steps[oldIndex]!.execution) !== JSON.stringify(next!.steps[newIndex]!.execution)) {
       throw new Error("This step has already started. Add a later step to change its execution setup.");
+    }
+    const group = parallelGroup(next, id);
+    if (group[0]!.id !== id) throw new Error("The current setup step cannot join a Parallel Group of completed steps.");
+    for (const old of parallelGroup(previous, id).filter(step => startedParallel.has(step.id))) {
+      const step = group.find(step => step.id === old.id);
+      if (!step || JSON.stringify(step.execution) !== JSON.stringify(old.execution)) {
+        throw new Error(`Parallel step ${JSON.stringify(old.id)} has already started. Keep it, its Parallel Group and its execution setup.`);
+      }
     }
   } else if (next && stage !== "design" && next.steps[0]!.stage !== stage) {
     throw new Error("The first setup step must match the current stage.");

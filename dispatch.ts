@@ -13,6 +13,9 @@ type DispatchThread = {
   };
 };
 
+/** bb answers a read of a deleted thread with 404. Any other error says nothing about the thread. */
+export const isGone = (error: unknown) => /\b404\b/.test(String(error));
+
 // Background commands can outlive a turn and never hold dispatch or retry.
 export function holdsDispatch(thread: Pick<DispatchThread, "status" | "activity">): boolean {
   const activity = thread.activity;

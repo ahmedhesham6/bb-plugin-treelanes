@@ -31,6 +31,27 @@ describe("task kinds", () => {
     expect(kindTemplate({})).toEqual([]);
   });
 
+  it("gives a swarm task one work step with the checks and main skills of its kind", () => {
+    const names = new Map(shippedSkills.map(name => [catalogId(name), name]));
+    for (const kind of [...kinds, undefined]) {
+      const fixed = kindTemplate({ kind: kind ?? "feature" });
+      const [work, ...rest] = kindTemplate({ kind, mode: "swarm" });
+      expect([work!.id, work!.stage, rest]).toEqual(["work", "tdd", []]);
+      expect(work!.checks).toEqual(expect.arrayContaining(fixed.flatMap(step => step.checks)));
+      expect(work!.skills.map(id => names.get(id))).toEqual([...new Set(fixed.flatMap(step => step.skills).map(id => names.get(id)!))].filter(name => !name.startsWith("principle-")));
+      expect(work!.skills.length).toBeLessThanOrEqual(8);
+    }
+    expect(kindTemplate({ mode: "swarm", deliveryTarget: "pr" }).map(step => step.id)).toEqual(["work", "pr"]);
+    expect(kindTemplate({ kind: "perf", mode: "workflow" })).toEqual(kindTemplate({ kind: "perf" }));
+  });
+
+  it("does not let a swarm plan leave out the work step", () => {
+    const plan = { summary: "Fixed steps", skipped: [{ stepId: "work", reason: "Use steps." }],
+      steps: [{ id: "build", stage: "tdd", title: "Build", instructions: "Build.", checks: ["Works"], execution: { providerId: "a", model: "b", reasoningLevel: "low", skills: [], reason: "Fits." } }] };
+    expect(() => validateKindSteps({ kind: "feature", mode: "swarm" }, plan as never)).toThrow('Keep step "work"');
+    expect(() => validateKindSteps({ kind: "feature", mode: "swarm" }, { ...plan, skipped: undefined } as never)).toThrow("work");
+  });
+
   it("names only skills shipped in skills/ by their plugin catalog ID", () => {
     const shipped = new Set(shippedSkills.map(catalogId));
     for (const kind of kinds)

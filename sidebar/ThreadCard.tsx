@@ -41,11 +41,13 @@ export interface ThreadCardProps {
   onDragEnd: () => void;
   onMove: (direction: -1 | 1) => void;
   now: number;
-  compact?: boolean;
+  /** 0 for a main row. A thread below it has one compact line, indented by its depth. */
+  depth?: number;
   canRegenerateTitle: boolean;
   group?: {
     count: number;
     canSettle: boolean;
+    settlesAll: boolean;
     expanded: boolean;
     toggle: () => void;
     summary: ReturnType<typeof groupAttentionItems>;
@@ -57,6 +59,10 @@ export interface ThreadCardProps {
   wakeAt?: number | null;
   onRestore?: () => void;
 }
+/** Each level goes in less after the first: a sidebar is narrow. */
+export const rowIndent = (depth: number) =>
+  `${1.25 + 0.75 * (Math.min(depth, 5) - 1)}rem`;
+
 export function ThreadCard(props: ThreadCardProps) {
   const {
     thread,
@@ -74,7 +80,7 @@ export function ThreadCard(props: ThreadCardProps) {
     onDragEnd,
     onMove,
     now,
-    compact = false,
+    depth = 0,
     canRegenerateTitle,
     group,
     onMakeMain,
@@ -83,6 +89,7 @@ export function ThreadCard(props: ThreadCardProps) {
     wakeAt,
     onRestore,
   } = props;
+  const compact = depth > 0;
   const dragged = useRef(false);
   const navigate = useBbNavigate();
   const { splitProps, layout } = useSplit(thread.id);
@@ -108,7 +115,7 @@ export function ThreadCard(props: ThreadCardProps) {
     onMakeMain,
     onMove,
     onSettle: (group ? group.canSettle : park) ? onSettle : undefined,
-    settleLabel: group && group.count > 1 ? "Settle all threads" : "Settle thread",
+    settleLabel: group?.settlesAll ? "Settle all threads in this worktree" : "Settle thread",
     onSnooze: park ? () => onSnooze(tomorrow.snoozedUntil) : undefined,
     onRestore: shelf !== "active" ? onRestore : undefined,
     restoreLabel: shelf === "snoozed" ? "Wake thread now" : "Restore thread",
@@ -118,6 +125,34 @@ export function ThreadCard(props: ThreadCardProps) {
   const location = thread.environment?.branchName ?? thread.host?.name ?? "";
   const pr = usePullRequest(thread.environment?.id ?? null);
   const hasThreadsControl = group !== undefined && group.count > 1;
+  const threadsControl = group && hasThreadsControl && (
+    <button
+                        type="button"
+                        aria-label={`${group.expanded ? "Collapse" : "Expand"} ${title}`}
+                        aria-expanded={group.expanded}
+                        title={
+                          group.expanded
+                            ? "Hide other threads"
+                            : "Show other threads"
+                        }
+                        onClick={group.toggle}
+                        className={cn(
+                          "pointer-events-auto -mr-1.5 flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs tabular-nums hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3 pointer-coarse:after:content-['']",
+                          group.expanded &&
+                            "bg-sidebar-accent text-sidebar-foreground",
+                        )}
+                      >
+                        <span>{compact ? group.count - 1 : `${group.count} threads`}</span>
+                        <Icon
+                          name="ChevronDown"
+                          aria-hidden="true"
+                          className={cn(
+                            "size-4",
+                            !group.expanded && "-rotate-90",
+                          )}
+                        />
+                      </button>
+  );
   const metaLineEmpty = !location && !pr && !hasThreadsControl;
   const summary = group?.summary ?? groupAttentionItems([thread]);
   const snoozeLine = shelf === "snoozed" && wakeAt && (
@@ -148,8 +183,9 @@ export function ThreadCard(props: ThreadCardProps) {
         onDrop={onDrop}
         className={cn(
           "relative list-none",
-          compact ? "ml-5 border-l border-sidebar-border pl-2" : "mt-1",
+          compact ? "border-l border-sidebar-border pl-2" : "mt-1",
         )}
+        style={compact ? { marginLeft: rowIndent(depth) } : undefined}
       >
         {dropPlacement && (
           <span
@@ -222,14 +258,23 @@ export function ThreadCard(props: ThreadCardProps) {
                   {title}
                 </span>
                 {pr && <PullRequest pr={pr} />}
+                {threadsControl}
                 <span className="grid min-h-7 shrink-0 items-center justify-items-end pointer-coarse:flex pointer-coarse:min-h-9 pointer-coarse:gap-1">
                   <span
                     className={cn(
-                      "col-start-1 row-start-1 group-hover/card:opacity-0 group-focus-within/card:opacity-0",
+                      "col-start-1 row-start-1 text-xs group-hover/card:opacity-0 group-focus-within/card:opacity-0",
                       menuOpen && "opacity-0",
                     )}
                   >
-                    <StatusOrTime thread={thread} now={now} />
+                    {hasThreadsControl && !group.expanded ? (
+                      <CardStatusOrTime
+                        summary={summary}
+                        updatedAt={thread.updatedAt}
+                        now={now}
+                      />
+                    ) : (
+                      <StatusOrTime thread={thread} now={now} />
+                    )}
                   </span>
                   <span
                     className={cn(
@@ -331,34 +376,7 @@ export function ThreadCard(props: ThreadCardProps) {
                       <span className="flex-1" />
                     )}
                     {pr && <CardPullRequest pr={pr} />}
-                    {group && hasThreadsControl && (
-                      <button
-                        type="button"
-                        aria-label={`${group.expanded ? "Collapse" : "Expand"} ${title}`}
-                        aria-expanded={group.expanded}
-                        title={
-                          group.expanded
-                            ? "Hide other threads"
-                            : "Show other threads"
-                        }
-                        onClick={group.toggle}
-                        className={cn(
-                          "pointer-events-auto -mr-1.5 flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs tabular-nums hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3 pointer-coarse:after:content-['']",
-                          group.expanded &&
-                            "bg-sidebar-accent text-sidebar-foreground",
-                        )}
-                      >
-                        <span>{group.count} threads</span>
-                        <Icon
-                          name="ChevronDown"
-                          aria-hidden="true"
-                          className={cn(
-                            "size-4",
-                            !group.expanded && "-rotate-90",
-                          )}
-                        />
-                      </button>
-                    )}
+                    {threadsControl}
                   </div>
                 )}
               </div>

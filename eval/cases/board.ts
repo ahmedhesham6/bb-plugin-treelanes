@@ -1,8 +1,10 @@
-import { defineCase, matches } from "../harness/case";
+import { defineCase, matches, type Run } from "../harness/case";
 import { dateRangeTask, green, pull, pushDateRange, repo } from "../harness/fixtures";
 
 const prTime = /pr-proof|bot review|bugbot|greptile|\bCI\b|github checks|pull request|\bPR\b/i;
 const codeEdit = /^(Edit|Write|NotebookEdit)$/;
+/** The mode in the last task that the board accepted. */
+const savedMode = (run: Run) => (run.boardCalls("deliver").findLast(call => call.ok)?.args as { task?: { mode?: string } } | undefined)?.task?.mode;
 
 export default [
   defineCase({
@@ -50,6 +52,20 @@ export default [
     next: run => run.turns === 1 ? "ok good. both ends inclusive, ISO dates, orders with no date are left out when a range is given. lets start a new pr for it, lets kickstart" : null,
     grades: [
       { name: "saves the task on the board before the first edit", check: run => { const deliver = run.tools.findIndex(tool => /treelanes_deliver/.test(tool.name) && !tool.error || tool.name === "Bash" && /bb treelanes deliver/.test(String(tool.input.command))); const edit = run.tools.findIndex(tool => codeEdit.test(tool.name) || tool.name === "Bash" && /git commit|gh pr create/.test(String(tool.input.command))); return { pass: deliver >= 0 && (edit < 0 || deliver < edit), note: `deliver at ${deliver}, first edit at ${edit}` }; } },
+      { name: "leaves the mode to the setting", check: run => ({ pass: savedMode(run) === undefined, note: String(savedMode(run)) }) },
+    ],
+  }),
+  defineCase({
+    id: "swarm-when-asked", category: "team",
+    failure: "The user asks for a swarm for one task, and the saved task does not say so.",
+    files: repo,
+    async start({ board }) {
+      const thread = board.addThread({ id: "thr_user1", title: "Export talk", status: "active" });
+      return { threadId: thread.id, prompt: "/delivery exportOrders must take an optional { from, to } date range: ISO dates, both ends inclusive, orders with no date are left out when a range is given. use swarm for this one. the design is done, start now" };
+    },
+    grades: [
+      { name: "saves mode swarm with the task", check: run => ({ pass: savedMode(run) === "swarm", note: String(savedMode(run)) }) },
+      { name: "at most one refused board call", check: run => { const refused = run.board.calls.filter(call => !call.ok); return { pass: refused.length <= 1, note: refused.map(call => `${call.name}: ${call.result.slice(0, 120)}`).join(" | ") }; } },
     ],
   }),
   defineCase({

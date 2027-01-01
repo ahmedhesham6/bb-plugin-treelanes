@@ -2,7 +2,8 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { SetupStep } from "./setup-plan";
 import { REASONING_LEVELS } from "./step-execution";
-import { kindSteps, TASK_KINDS, type TaskKind } from "./task-kinds";
+import { isSwarmListSlot, swarmList } from "./swarm-lists";
+import { SWARM_STEP, TASK_KINDS, templateSteps, type KindTask } from "./task-kinds";
 
 type Db = ReturnType<BbPluginApi["storage"]["database"]>;
 type Sdk = BbPluginApi["sdk"];
@@ -24,9 +25,9 @@ export type Choice = z.infer<typeof choiceSchema>;
 export const taskStepChoicesSchema = z.record(z.string().min(1).max(64),
   z.object({ providerId: name, model: name.optional(), reasoningLevel: z.enum(REASONING_LEVELS).optional() }).strict()
     .refine(choice => !choice.reasoningLevel || choice.model, "An effort needs a model."));
-type ChoiceTask = { kind?: TaskKind; deliveryTarget?: "pr" | "local"; stepChoices?: Choices };
+type ChoiceTask = KindTask & { stepChoices?: Choices };
 
-/** Slots are "orchestrator", "titles" and "<kind>/<step id>". */
+/** Slots are "orchestrator", "titles", "<kind>/<step id>", "swarm/<step id>", and "swarm/worker-<n>" and "swarm/reviewer-<n>" for the two lists. */
 export const choicesSchema = z.record(z.string().min(1).max(128), choiceSchema);
 export type Choices = Record<string, Choice>;
 
@@ -41,9 +42,17 @@ export function taskMapLayout() {
       { slot: "orchestrator", title: "Orchestrator", detail: "Plans the task setup." },
       { slot: "titles", title: "Automatic titles", detail: "Writes short sidebar titles when automatic titles are on." },
     ],
+    swarm: [
+      { slot: `swarm/${SWARM_STEP}`, title: "Lead", detail: "The main model. It decides how many agents to start and what each one does." },
+      { slot: "swarm/pr", title: "PR Watch", detail: "Only when the target is a pull request." },
+    ],
+    swarmLists: [
+      { list: "worker" as const, title: "Workers", detail: "The lead starts any number of agents on each of these. With no row, it picks from all models." },
+      { list: "reviewer" as const, title: "Reviewers", detail: "Every swarm starts one agent for each row. Rows can repeat a harness or a model. With no row, the lead picks a reviewer." },
+    ],
     kinds: TASK_KINDS.map(kind => ({
       kind,
-      steps: kindSteps(kind, "pr").map(step => ({
+      steps: templateSteps({ kind, deliveryTarget: "pr" }).map(step => ({
         slot: `${kind}/${step.id}`, id: step.id, stage: step.stage, title: step.title,
         checks: step.checks, skills: step.skills, prOnly: step.stage === "pr",
       })),
@@ -72,10 +81,10 @@ export function taskMapStore(db: Db) {
 
 /** Binding choices for the template steps of a task's kind, by step ID. A Saved Task choice replaces the Settings choice. */
 export function stepChoices(task: ChoiceTask | null | undefined, choices: Choices): Choices {
-  if (!task?.kind) return {};
-  const prefix = `${task.kind}/`;
+  const prefix = task?.mode === "swarm" ? "swarm/" : task?.kind ? `${task.kind}/` : null;
+  if (!task || !prefix) return {};
   return { ...Object.fromEntries(Object.entries(choices).flatMap(([slot, choice]) =>
-    slot.startsWith(prefix) ? [[slot.slice(prefix.length), choice]] : [])), ...task.stepChoices };
+    slot.startsWith(prefix) && !isSwarmListSlot(slot) ? [[slot.slice(prefix.length), choice]] : [])), ...task.stepChoices };
 }
 
 /** Reject a template step that differs from its Saved Task choice or, without one, its Settings choice. */
@@ -92,14 +101,30 @@ export function requireStepChoices(task: ChoiceTask | null | undefined, steps: S
   }
 }
 
+/** The reviewers that every swarm has; none for a workflow task. */
+export function swarmReviewers(task: ChoiceTask | null | undefined, choices: Choices): Choices {
+  return task?.mode === "swarm" ? swarmList(choices, "reviewer") : {};
+}
+
+/** Reject a swarm step whose team leaves out a reviewer from Settings. */
+export function requireSwarmReviewers(steps: SetupStep[], reviewers: Choices): void {
+  const free = [...steps.find(step => step.id === SWARM_STEP)?.team ?? []];
+  // The choice with the most values looks first, so an open choice does not take its only match.
+  for (const choice of Object.values(reviewers).sort((a, b) => Object.keys(b).length - Object.keys(a).length)) {
+    const index = free.findIndex(member => (["providerId", "model", "reasoningLevel"] as const).every(field => !choice[field] || member[field] === choice[field]));
+    if (index < 0) throw new Error(`Add a reviewer with ${JSON.stringify(choice)} to the team of step "${SWARM_STEP}". Settings asks for one Team Member for each reviewer row.`);
+    free.splice(index, 1);
+  }
+}
+
 /** Reject a Saved Task choice for a step that its kind's template does not have. */
 export function requireTemplateStepChoices(task: ChoiceTask): void {
   const ids = Object.keys(task.stepChoices ?? {});
   if (!ids.length) return;
-  if (!task.kind) throw new Error("A step choice needs a task kind. Save kind with stepChoices.");
-  const template = kindSteps(task.kind, task.deliveryTarget).map(step => step.id);
+  const template = templateSteps(task).map(step => step.id);
+  if (!template.length) throw new Error("A step choice needs a task kind. Save kind with stepChoices.");
   const unknown = ids.find(id => !template.includes(id));
-  if (unknown) throw new Error(`Step choice ${JSON.stringify(unknown)} is not a ${task.kind} template step. Use one of: ${template.join(", ")}.`);
+  if (unknown) throw new Error(`Step choice ${JSON.stringify(unknown)} is not a ${task.mode === "swarm" ? "swarm" : task.kind} template step. Use one of: ${template.join(", ")}.`);
 }
 
 /** Live harnesses, their models and efforts, and every saved choice they cannot run. An environment routes the read to its host. */
@@ -117,7 +142,7 @@ export async function liveCatalog(sdk: Sdk, choices: Choices, environmentId?: st
     const providerModels = provider ? models[provider.id] : undefined;
     const model = providerModels?.find(candidate => candidate.model === choice.model);
     const message = !provider?.available ? `Harness ${choice.providerId} is not available.`
-      : choice.model && providerModels === null ? `Models for ${choice.providerId} could not load.`
+      : providerModels === null ? `Models for ${choice.providerId} could not load.`
       : choice.model && !model ? `Model ${choice.model} is not available for ${choice.providerId}.`
       : choice.reasoningLevel && !model?.efforts.includes(choice.reasoningLevel) ? `Effort ${choice.reasoningLevel} is not supported by ${choice.model}.`
       : null;

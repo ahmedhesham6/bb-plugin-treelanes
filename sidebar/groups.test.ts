@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildGroups, groupAttention, worktreeKey } from "./groups";
+import {
+  buildGroups,
+  buildTrees,
+  groupAttention,
+  worktreeKey,
+  type ThreadNode,
+} from "./groups";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk";
 import { fixture } from "./test-fixtures";
 const empty = new Map();
@@ -122,5 +128,71 @@ describe("worktree grouping", () => {
         fixture("c", "env", { indicator: "unread-error", isUnread: true }),
       ]),
     ).toBe("1 needs input · 1 failed · 1 running · 1 unread");
+  });
+});
+
+describe("thread trees", () => {
+  const show = (node: ThreadNode): string =>
+    node.thread.id +
+    (node.children.length ? `(${node.children.map(show).join(" ")})` : "");
+  const trees = (threads: PluginSidebarThread[], settled: string[] = []) =>
+    buildTrees(
+      buildGroups(threads, empty, empty, empty, (t) =>
+        settled.includes(t.id) ? "settled" : "active",
+      ),
+    );
+  const all = (threads: PluginSidebarThread[]) => trees(threads).map(show);
+
+  it("puts each member below its lead and the lead below the main thread", () => {
+    expect(
+      all([
+        fixture("main"),
+        fixture("lead", "env", { parentThreadId: "main", createdAt: 2 }),
+        fixture("m1", "env", { parentThreadId: "lead", createdAt: 3 }),
+        fixture("m2", "env", { parentThreadId: "lead", createdAt: 4 }),
+        fixture("review", "env", { parentThreadId: "main", createdAt: 5 }),
+        fixture("loose", "env", { createdAt: 6 }),
+      ]),
+    ).toEqual(["main(loose review lead(m2 m1))"]);
+  });
+  it("puts a worktree below the thread that started it, unless it is pinned or in another project", () => {
+    const threads = (own: Partial<PluginSidebarThread>) => [
+      fixture("main"),
+      fixture("lead", "env", { parentThreadId: "main" }),
+      fixture("other", "two", { parentThreadId: "lead", ...own }),
+      fixture("deep", "two", { parentThreadId: "other", projectId: own.projectId ?? "project" }),
+    ];
+    expect(all(threads({}))).toEqual(["main(lead(other(deep)))"]);
+    expect(all(threads({ isPinned: true }))).toEqual(["main(lead)", "other(deep)"]);
+    expect(all(threads({ projectId: "second" }))).toEqual(["main(lead)", "other(deep)"]);
+  });
+  it("puts threads with no worktree below their parent too", () => {
+    expect(
+      all([fixture("a", null), fixture("b", null, { parentThreadId: "a" }), fixture("c", "two", { parentThreadId: "a" })]),
+    ).toEqual(["a(b c)"]);
+  });
+  it("loses no thread when parents are missing, archived or form a ring", () => {
+    expect(
+      all([
+        fixture("a", "env", { parentThreadId: "b" }),
+        fixture("b", "env", { parentThreadId: "a" }),
+        fixture("c", "env", { parentThreadId: "b" }),
+      ]),
+    ).toEqual(["a(b c)"]);
+    expect(
+      all([
+        fixture("a", "one", { parentThreadId: "b" }),
+        fixture("b", "two", { parentThreadId: "a" }),
+        fixture("c", "three", { parentThreadId: "b" }),
+      ]),
+    ).toEqual(["a", "b(c)"]);
+    expect(
+      all([fixture("a", "one", { isArchived: true }), fixture("b", "two", { parentThreadId: "a" }), fixture("c", "two", { parentThreadId: "gone" })]),
+    ).toEqual(["b(c)"]);
+  });
+  it("stays active while a worktree below it is active", () => {
+    const threads = [fixture("main"), fixture("other", "two", { parentThreadId: "main" })];
+    expect(trees(threads, ["main"])[0]?.shelf).toBe("active");
+    expect(trees(threads, ["main", "other"])[0]?.shelf).toBe("settled");
   });
 });

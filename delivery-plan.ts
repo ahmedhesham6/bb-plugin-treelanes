@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { SetupPlan } from "./setup-plan";
+import { SWARM_STEP, type Mode } from "./task-kinds";
 
 const stages = ["tdd", "quality", "simplify", "pr"] as const;
 const checkStages = ["design", "tdd", "quality", "simplify"] as const;
@@ -18,6 +19,7 @@ export const stageChecksSchema = z.object({
 }).strict();
 
 type TaskPlan = {
+  mode?: Mode;
   requiredChecks: string[];
   deliveryStages?: z.infer<typeof deliveryStagesSchema>;
   stageChecks?: z.infer<typeof stageChecksSchema>;
@@ -32,8 +34,9 @@ export function nextDeliveryStage(stage: string, task: TaskPlan | null) {
 }
 
 export function requiredStageChecks(stage: string, task: TaskPlan | null, stepId?: string | null): string[] {
-  const local = checkStages.includes(stage as typeof checkStages[number])
-    ? task?.stageChecks?.[stage as typeof checkStages[number]] ?? [] : [];
+  // The one step of a swarm does the work of all three stages.
+  const covered = task?.mode === "swarm" && stepId === SWARM_STEP ? ["tdd", "quality", "simplify"] as const : checkStages.filter(item => item === stage);
+  const local = covered.flatMap(item => task?.stageChecks?.[item] ?? []);
   if (stage === "design") return local;
   const step = task?.setup?.steps.find(item => item.id === stepId);
   const final = task?.setup?.steps.filter(item => item.stage !== "pr").at(-1);

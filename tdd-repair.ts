@@ -11,27 +11,28 @@ export const tddRepairMigration = `CREATE TABLE worktree_tdd_repairs (
   recorded_at INTEGER NOT NULL, error TEXT
 );`;
 
-function key(environmentId: string, evidence: CompletionEvidence): string {
+/** stepId is set for a worker after the first in a Parallel Group. Two workers can report the same action. */
+function key(environmentId: string, evidence: CompletionEvidence, stepId: string | null): string {
   return createHash("sha256").update(JSON.stringify([
     environmentId, evidence.stageUpdatedAt, evidence.taskRevision,
-    evidence.workspaceDigest, evidence.nextAction,
+    evidence.workspaceDigest, evidence.nextAction, ...(stepId ? [stepId] : []),
   ])).digest("hex");
 }
 
 export function createTddRepair(bb: BbPluginApi, db: Db, disposed: () => boolean) {
-  const read = (environmentId: string, evidence: CompletionEvidence) =>
+  const read = (environmentId: string, evidence: CompletionEvidence, stepId: string | null) =>
     db.prepare("SELECT * FROM worktree_tdd_repairs WHERE key = ?")
-      .get(key(environmentId, evidence)) as Repair | undefined;
+      .get(key(environmentId, evidence, stepId)) as Repair | undefined;
 
-  function record(environmentId: string, threadId: string, evidence: CompletionEvidence) {
+  function record(environmentId: string, threadId: string, evidence: CompletionEvidence, stepId: string | null) {
     db.prepare("INSERT OR IGNORE INTO worktree_tdd_repairs VALUES (?, ?, 'pending', ?, NULL)")
-      .run(key(environmentId, evidence), threadId, Date.now());
-    return read(environmentId, evidence)!;
+      .run(key(environmentId, evidence, stepId), threadId, Date.now());
+    return read(environmentId, evidence, stepId)!;
   }
 
-  function describe(environmentId: string, evidence: CompletionEvidence, live: boolean, paused: boolean, waiting = false) {
+  function describe(environmentId: string, evidence: CompletionEvidence, stepId: string | null, live: boolean, paused: boolean, waiting = false) {
     if (!["tdd", "quality", "simplify"].includes(evidence.stage) || !evidence.decisionsResolved) return null;
-    const repair = read(environmentId, evidence);
+    const repair = read(environmentId, evidence, stepId);
     if (!repair) return null;
     const status = paused ? "paused" : waiting ? "waiting" : live && ["pending", "sent"].includes(repair.status) ? "running" : repair.status;
     const labels: Record<string, string> = {
@@ -42,8 +43,8 @@ export function createTddRepair(bb: BbPluginApi, db: Db, disposed: () => boolean
     return { status: `repair-${status}`, message: `${labels[status] ?? "Stage repair"}: ${repair.error ?? evidence.nextAction}` };
   }
 
-  async function continueRepair(environmentId: string, evidence: CompletionEvidence, eligible: () => boolean) {
-    const repair = read(environmentId, evidence);
+  async function continueRepair(environmentId: string, evidence: CompletionEvidence, stepId: string | null, eligible: () => boolean) {
+    const repair = read(environmentId, evidence, stepId);
     if (!repair || repair.status !== "pending" || disposed() || !eligible()) return;
     const threadId = repair.thread_id;
     const worker = await bb.sdk.threads.get({ threadId });
