@@ -6,6 +6,9 @@ import {
   type PluginThreadListProps,
 } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
+import type { CaptainSummary } from "../captain-contract";
+import { useCaptains } from "../captain-data";
+import { openCaptainDialog } from "../captain-dialog";
 import { Icon } from "../components/ui/icon";
 import {
   Select,
@@ -15,6 +18,7 @@ import {
   SelectValue,
 } from "./components/Select";
 import { useSelectionAnchor } from "./useSelectionAnchor";
+import { CrewWithoutThread, crewGroups, crewItemOf, placeCaptains } from "./Captains";
 import { ThreadCard, rowIndent } from "./ThreadCard";
 import { useLifecycle } from "./useLifecycle";
 import { useThreadOrder } from "./useThreadOrder";
@@ -36,12 +40,18 @@ import {
 } from "./inbox";
 import type { ThreadShelf } from "./lifecycle";
 
+const NO_CAPTAINS: CaptainSummary[] = [];
+
 export function ThreadInbox({
   activeThreadId,
+  activeProjectId,
   onNavigate,
   searchQuery,
 }: PluginThreadListProps) {
-  const { status, threads, projects, boardWorkers } = useThreads();
+  const { status, threads: listed, projects, boardWorkers } = useThreads();
+  const { captains = NO_CAPTAINS } = useCaptains();
+  const threads = useMemo(() => placeCaptains(listed, captains), [listed, captains]);
+  const captainOf = new Map(captains.map((c) => [c.threadId, c]));
   const lifecycle = useLifecycle(threads);
   const order = useThreadOrder();
   const saved = useGroups();
@@ -103,7 +113,10 @@ export function ThreadInbox({
       (a, b) => Number(b.pinned) - Number(a.pinned),
     );
   }, [groups, saved.order, order.order]);
-  const trees = useMemo(() => buildTrees(sorted), [sorted]);
+  const trees = useMemo(
+    () => buildTrees(sorted, crewGroups(sorted, captains)),
+    [sorted, captains],
+  );
   const active = threads.find((t) => t.id === activeThreadId);
   // The tree that a selected thread opens. A thread with nothing below it opens none.
   const selectedGroup =
@@ -140,7 +153,10 @@ export function ThreadInbox({
     nodes.flatMap(subtree).some((node) => matches(node.thread));
   const visible = trees.filter(
     (tree) =>
-      (scope === "all" || tree.thread.projectId === scope) &&
+      (scope === "all" ||
+        tree.thread.projectId === scope ||
+        (captainOf.has(tree.thread.id) &&
+          tree.threads.some((t) => t.projectId === scope))) &&
       (!query || [tree.thread, ...tree.threads].some(matches)),
   );
   const projectNames = new Map(projects.map((p) => [p.id, p.name]));
@@ -165,6 +181,7 @@ export function ThreadInbox({
       return trees
         .filter(
           (other) =>
+            captainOf.has(other.thread.id) === captainOf.has(tree.thread.id) &&
             other.group.pinned === tree.group.pinned &&
             other.shelf === tree.shelf &&
             (tree.group.worktree ||
@@ -193,17 +210,26 @@ export function ThreadInbox({
   };
   const holdsSelection = (node: ThreadNode) =>
     subtree(node).some((n) => n.thread.id === activeThreadId);
+  /** The user reads the Crew of a Captain at once. Other trees open with the selection. */
+  const isOpen = (node: ThreadNode, depth: number) =>
+    found(node.children) ||
+    (captainOf.has(node.thread.id)
+      ? (openShelves[node.thread.id] ?? true)
+      : depth === 0
+        ? expanded === node.group.id
+        : (openBranches[node.thread.id] ?? holdsSelection(node)));
   const row = (node: ThreadNode, tree: ThreadTree, depth: number) => {
     const { thread, group } = node;
-    const shelf = lifecycle.shelfFor(thread);
+    const captain = captainOf.get(thread.id);
+    // A Captain stays in its section, so the shelves do not apply to it.
+    const shelf = captain ? "active" : lifecycle.shelfFor(thread);
     const key = rowKey(node);
     const ownsWorktree = group.worktree && group.main.id === thread.id;
-    const open =
-      depth === 0
-        ? expanded === group.id || found(node.children)
-        : found(node.children) ||
-          (openBranches[thread.id] ?? holdsSelection(node));
+    const open = isOpen(node, depth);
     const below = subtree(node).slice(1);
+    const count = captain
+      ? node.children.length + withoutThread(captain).length
+      : below.length;
     return (
       <ThreadCard
         key={thread.id}
@@ -213,7 +239,9 @@ export function ThreadInbox({
         depth={depth}
         canRegenerateTitle={!boardWorkers.has(thread.id)}
         now={now}
-        canPark={lifecycle.canPark(thread)}
+        captain={captain}
+        crewItem={depth === 1 ? crewItemOf(captainOf.get(tree.thread.id), group) : undefined}
+        canPark={!captain && lifecycle.canPark(thread)}
         shelf={shelf}
         wakeAt={lifecycle.wakeAtFor(thread)}
         onRestore={() =>
@@ -240,16 +268,20 @@ export function ThreadInbox({
             : undefined
         }
         group={
-          ownsWorktree || below.length > 0
+          ownsWorktree || count > 0
             ? {
-                count: below.length + 1,
+                count: count + 1,
                 settlesAll: ownsWorktree && group.members.length > 1,
                 canSettle: ownsWorktree
                   ? group.shelf !== "settled" &&
                     group.members.every(lifecycle.canPark)
-                  : shelf === "active" && lifecycle.canPark(thread),
+                  : !captain && shelf === "active" && lifecycle.canPark(thread),
                 expanded: open,
                 toggle: () => {
+                  if (captain) {
+                    setOpenShelves((s) => ({ ...s, [thread.id]: !open }));
+                    return;
+                  }
                   if (depth > 0) {
                     setOpenBranches((s) => ({ ...s, [thread.id]: !open }));
                     return;
@@ -324,11 +356,8 @@ export function ThreadInbox({
     )!;
   };
   const treeRows = (node: ThreadNode, tree: ThreadTree, depth = 0) => {
-    const open =
-      depth === 0
-        ? expanded === node.group.id || found(node.children)
-        : found(node.children) ||
-          (openBranches[node.thread.id] ?? holdsSelection(node));
+    const open = isOpen(node, depth);
+    const captain = captainOf.get(node.thread.id);
     const onShelf = (shelf: ThreadShelf) =>
       node.children.filter((child) => nodeShelf(child) === shelf);
     return (
@@ -337,6 +366,10 @@ export function ThreadInbox({
         {open && (
           <>
             {onShelf("active").map((child) => treeRows(child, tree, depth + 1))}
+            {captain &&
+              withoutThread(captain).map((item) => (
+                <CrewWithoutThread key={item.id} item={item} />
+              ))}
             {(["snoozed", "settled"] as const).map((shelf) => {
               const parked = onShelf(shelf);
               const key = node.thread.id + shelf;
@@ -384,8 +417,10 @@ export function ThreadInbox({
     saved.status === "ready" &&
     lifecycle.status === "ready" &&
     order.status === "ready";
+  const captainTrees = visible.filter((g) => captainOf.has(g.thread.id));
+  const captainsOpen = openShelves.captains ?? true;
   const shelfGroups = (shelf: ThreadShelf) =>
-    visible.filter((g) => g.shelf === shelf);
+    visible.filter((g) => g.shelf === shelf && !captainOf.has(g.thread.id));
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <p className="sr-only" aria-live="polite">
@@ -442,6 +477,30 @@ export function ThreadInbox({
           </div>
         ) : (
           <>
+            {captainTrees.length > 0 && (
+              <section aria-label="Captains">
+                <div className="flex items-end gap-1">
+                  <ShelfButton
+                    label="Captains"
+                    count={captainTrees.length}
+                    open={captainsOpen || query !== ""}
+                    toggle={() => setOpenShelves((s) => ({ ...s, captains: !captainsOpen }))}
+                  />
+                  <button
+                    type="button"
+                    aria-label="New Captain"
+                    title="New Captain"
+                    onClick={() => openCaptainDialog({ kind: "new", projectId: scope === "all" ? activeProjectId : scope })}
+                    className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11"
+                  >
+                    <Icon name="Plus" aria-hidden="true" className="size-4" />
+                  </button>
+                </div>
+                {(captainsOpen || query !== "") && (
+                  <ul>{captainTrees.map((tree) => treeRows(tree, tree))}</ul>
+                )}
+              </section>
+            )}
             {[true, false].map((pinned) => {
               const gs = shelfGroups("active").filter(
                 (tree) => tree.group.pinned === pinned,
@@ -491,6 +550,8 @@ export function ThreadInbox({
     </div>
   );
 }
+const withoutThread = (captain: CaptainSummary) =>
+  captain.crew.filter((item) => item.threadId === null);
 function ShelfButton({
   label,
   count,

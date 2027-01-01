@@ -93,13 +93,19 @@ export interface ThreadTree extends ThreadNode {
 /**
  * One tree for each group that no other group started. A thread goes below its
  * parent, else below the Main Thread of its worktree. A worktree that a thread
- * started goes below that thread, unless the user pinned it.
+ * started goes below that thread, unless the user pinned it. A group in `crew`
+ * goes below the thread of its Captain in each case.
  */
-export function buildTrees(groups: readonly ThreadGroup[]): ThreadTree[] {
+export function buildTrees(
+  groups: readonly ThreadGroup[],
+  crew: ReadonlyMap<string, string> = new Map(),
+): ThreadTree[] {
   const groupOf = new Map(
     groups.flatMap((group) => group.members.map((t) => [t.id, group] as const)),
   );
   const starter = (group: ThreadGroup) => {
+    const captain = groupOf.get(crew.get(group.id) ?? "");
+    if (captain) return captain;
     const parent = group.main.parentThreadId;
     const from = parent && !group.pinned ? groupOf.get(parent) : undefined;
     return from && from !== group && from.main.projectId === group.main.projectId
@@ -138,8 +144,10 @@ export function buildTrees(groups: readonly ThreadGroup[]): ThreadTree[] {
     if (!nested(group)) roots.push(group);
   }
   for (const group of groups)
-    if (nested(group))
-      children.get(group.main.parentThreadId!)!.push(nodes.get(group.main.id)!);
+    if (nested(group)) {
+      const captain = children.get(crew.get(group.id) ?? "");
+      (captain ?? children.get(group.main.parentThreadId!))!.push(nodes.get(group.main.id)!);
+    }
   return roots.map((group) => {
     const root = nodes.get(group.main.id)!;
     const all = subtree(root);

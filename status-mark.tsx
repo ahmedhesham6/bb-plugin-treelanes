@@ -22,3 +22,8 @@ export function StateIcon({ state, label, className }: { state: WorkState; label
     </span>
   );
 }
+
+/** How many requests need the user. */
+export const CountBadge = ({ count }: { count: number }) => (
+  <span aria-hidden="true" className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 px-1.5 text-xs font-semibold tabular-nums text-white">{count}</span>
+);

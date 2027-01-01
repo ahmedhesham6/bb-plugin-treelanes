@@ -24,6 +24,9 @@ import { sidebar, sidebarMigrations } from "./sidebar/server";
 import { importMigration, importOldData } from "./import-data";
 import { cardTeamSchema, memberNameSchema, messageSchema, newMemberSchema, teamRpc, teamTaskSchema, USER } from "./team-contract";
 import { createTeams, teamMigration } from "./team";
+import { captainActionSchema, captainControlSchema, captainRpc } from "./captain-contract";
+import { ASKS_USER, idleLook, lastWords, pullRequestLook, pullRequestView, stuckLook, type CardLook } from "./captain-crew";
+import { CAPTAIN_INSTRUCTIONS, captainMigration, createCaptains } from "./captain";
 import { createParallelSteps, MAX_WAKES, parallelStepsMigration, type ParallelLaunch } from "./parallel-steps";
 import { swarmList } from "./swarm-lists";
 import { choicesSchema, type Choices, liveCatalog, requireStepChoices, requireSwarmReviewers, requireTemplateStepChoices, stepChoices, swarmReviewers, taskMapLayout, taskMapMigration, taskMapStore } from "./task-map";
@@ -156,6 +159,7 @@ export const rpcContract = defineRpcContract({
   getTaskMap: { input: noInput, output: z.custom<TaskMapResult>() },
   saveTaskMap: { input: z.object({ choices: choicesSchema }).strict(), output: z.custom<TaskMapResult>() },
   ...teamRpc,
+  ...captainRpc,
 });
 
 export type TaskMapResult = ReturnType<typeof taskMapLayout> & { choices: Choices } & Awaited<ReturnType<typeof liveCatalog>>;
@@ -401,6 +405,7 @@ export default async function plugin(bb: BbPluginApi) {
       WHERE json_extract(outcome_json, '$.pullRequest.url') IS NOT NULL;`,
     teamMigration,
     parallelStepsMigration,
+    captainMigration,
   ]);
   const taskMap = taskMapStore(db);
   const sidebarState = sidebar(bb, db, {
@@ -530,9 +535,10 @@ export default async function plugin(bb: BbPluginApi) {
     return row?.execution_json ? JSON.parse(row.execution_json) as Awaited<ReturnType<typeof resolveStepExecution>> : null;
   };
   const teams = createTeams(bb, db, {
+    captain: id => captains.reader(id), isCaptain: id => captains.isCaptain(id),
     step(environmentId) {
       const state = readWorktreeState.get(environmentId) as WorktreeStateRow | undefined;
-      if (!state) return null;
+      if (!state) return captains.step(environmentId);
       const saved = taskFor(environmentId);
       if (db.prepare("SELECT 1 FROM worktree_setup_outcomes WHERE environment_id = ? AND task_revision = ?").get(environmentId, saved.revision)) return null;
       // The steps of a Parallel Group share one team.
@@ -624,6 +630,76 @@ export default async function plugin(bb: BbPluginApi) {
     },
     retry: threadRetry, continuation: stageContinuation, repair: tddRepair,
   });
+
+  const captains = createCaptains(bb, db, {
+    teams, listThreads, lookAtCard, retryThread: threadRetry.retry,
+    autoRetry: async () => (await settings.get()).autoAdvanceImplementation,
+    card(environmentId) {
+      const state = readWorktreeState.get(environmentId) as WorktreeStateRow | undefined;
+      return state ? { stage: state.stage, stageLabel: stageLabel(state.stage as StageId), ownerThreadId: state.owner_thread_id ?? null,
+        orchestratorThreadId: setupAutomation.orchestrator(environmentId), execution: readExecution(environmentId, state.stage, state.updated_at) } : null;
+    },
+    runsStep({ id, environmentId }) {
+      const state = environmentId ? readWorktreeState.get(environmentId) as WorktreeStateRow | undefined : undefined;
+      const works = setupAutomation.isPlanner(id) || teams.cardsOf({ id }).length > 0 || Boolean(state && state.stage !== "done" && !setupOutcome(environmentId!) &&
+        (state.owner_thread_id === id || setupAutomation.orchestrator(environmentId!) === id || parallel.memberOf(environmentId!, id)));
+      return works ? "This thread works on a Worktree Card now. Finish that card first, or choose another thread." : null;
+    },
+    designAccepted: (environmentId, note) => { addWorktreeHistory.run(environmentId, "design", note, "agent", Date.now()); },
+    async pullRequest(environmentId) {
+      try { await bb.sdk.plugins.callRpc({ pluginId: "bb--github-pr-status", method: "refresh", input: { environmentId }, outputSchema: z.unknown() }); }
+      catch (error) { return { outcome: "unavailable", message: error instanceof Error ? error.message : String(error) }; }
+      const row = (await readPullRequests([environmentId]))[environmentId];
+      if (!row) return { outcome: "unavailable", message: "bb--github-pr-status returned no row for this worktree." };
+      return finishedBefore(environmentId, row) ? { outcome: "absent" } : row;
+    },
+    async headSha(environmentId) {
+      const status = await readGitWorkspaceStatus(bb.sdk, { environmentId, mergeBaseBranch: (await bb.sdk.environments.get({ environmentId })).defaultBranch ?? "main" });
+      return status.outcome === "available" ? status.workspace.checkout.headSha ?? null : null;
+    },
+    merged: finishMergedCard,
+    disposed: () => disposed,
+  });
+
+  const setupOutcome = (environmentId: string) => (db.prepare("SELECT outcome_json FROM worktree_setup_outcomes WHERE environment_id = ? AND task_revision = ?")
+    .get(environmentId, taskFor(environmentId).revision) as { outcome_json: string } | undefined)?.outcome_json;
+  /** The board wakes an idle worker only on a delivery or in a team, and only a few times. */
+  const wakesLeft = (environmentId: string, stageUpdatedAt: number) => (prDelivery(taskFor(environmentId).task) || teams.threadIds(environmentId).length > 0) &&
+    stageContinuation.count(`${environmentId}:${stageUpdatedAt}:`) < MAX_WAKES;
+  const staleWakesLeft = (environmentId: string, stageUpdatedAt: number) => stageContinuation.count(`stale:${environmentId}:${stageUpdatedAt}:`) < MAX_WAKES;
+  /** A card as its Captain sees it. */
+  async function lookAtCard(environmentId: string, projectId: string): Promise<CardLook | null> {
+    const state = readWorktreeState.get(environmentId) as WorktreeStateRow | undefined;
+    if (!state) return null;
+    const ownerThreadId = state.owner_thread_id ?? null;
+    let pullRequest: CardLook["pullRequest"] = null;
+    if (["pr", "done"].includes(state.stage)) {
+      const row = (await readPullRequests([environmentId]))[environmentId];
+      if (!row || !finishedBefore(environmentId, row)) pullRequest = pullRequestView(row ?? { outcome: "unavailable" });
+      // A Done card keeps the pull request that it was merged with when this read fails.
+      if (state.stage === "done" && pullRequest?.outcome === "unknown") pullRequest = undefined;
+    }
+    const look = (next: Omit<CardLook, "ownerThreadId" | "pullRequest">): CardLook => ({ ...next, ownerThreadId, pullRequest });
+    if (state.stage === "done") return look({ state: "merged", detail: null });
+    const listed = (await listThreads(projectId)).filter(thread => thread.environmentId === environmentId && !captains.isCaptain(thread.id));
+    const asks = listed.find(thread => thread.hasPendingInteraction);
+    if (asks) return look({ state: "asking", detail: ASKS_USER, asksThreadId: asks.id });
+    if (listed.some(hasLiveWork) || await helpersWork(environmentId)) return look({ state: "working", detail: null });
+    const outcome = setupOutcome(environmentId);
+    if (outcome) return look({ state: "finished", detail: (JSON.parse(outcome) as { summary?: string }).summary?.slice(0, 600) ?? null });
+    if (!listed.length) return look({ state: "failed", detail: "Its threads were archived or deleted before it finished." });
+    if (paused(environmentId)) return look({ state: "stopped", detail: "The card is paused." });
+    const merge = pullRequestLook(pullRequest);
+    if (merge) return look(merge);
+    const rows = await health(projectId, listed);
+    const stuck = stuckLook(rows);
+    if (stuck) return look(stuck);
+    const talker = ownerThreadId ?? setupAutomation.orchestrator(environmentId) ?? listed[0]!.id;
+    if (await teams.stoppedByUser(talker)) return look({ state: "stopped", detail: null });
+    if (["design", "tickets", "review"].includes(state.stage)) return look({ state: state.stage === "review" ? "finished" : "asking", detail: await lastWords(bb, talker) });
+    const { autoAdvanceImplementation: auto } = await settings.get();
+    return look(idleLook(state.stage, rows, { retry: auto, resume: auto && wakesLeft(environmentId, state.updated_at) && staleWakesLeft(environmentId, state.updated_at) }, pullRequest));
+  }
 
   function failLaunch(environmentId: string, stage: string, revision: number, error: unknown) {
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 1000);
@@ -802,7 +878,7 @@ export default async function plugin(bb: BbPluginApi) {
           : {}),
       },
       environment: { type: "reuse", environmentId },
-      prompt: buildStagePrompt({
+      prompt: captains.stageNote(environmentId) + buildStagePrompt({
         stage: stage ?? stageSchema.parse(state?.stage ?? "tdd"), prompt, environmentId,
         stageUpdatedAt: stageUpdatedAt ?? state?.updated_at, taskRevision: savedRevision,
         activeStepId: step?.id ?? null, previousThreadId: previous?.thread_id ?? sourceThread.id,
@@ -980,6 +1056,7 @@ export default async function plugin(bb: BbPluginApi) {
       await setupAutomation.tick(environmentId);
     } else if (shouldStart) await startWorkForStage(environmentId, stage, now, false, source === "automation");
     bb.realtime.publish("board-changed", { environmentId, stage });
+    await captains.onCard(environmentId);
     return { environmentId, stage };
   }
 
@@ -990,6 +1067,7 @@ export default async function plugin(bb: BbPluginApi) {
     source: "agent" | "automation" | "cli",
   ) {
     if (setupAutomation.isPlanner(threadId)) throw new Error("Setup workers submit plans only.");
+    captains.refuse(threadId);
     const worktree = await worktreeForThread(threadId);
     let saved = readWorktreeState.get(worktree.environmentId) as
       | WorktreeStateRow
@@ -1104,6 +1182,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (!thread || !isWorktreeThread(thread)) {
       throw new Error("This thread is not on the board.");
     }
+    if (captains.isCaptain(threadId)) throw new Error("This thread is a Captain. Turn it back into a thread before you settle it.");
     if (thread.hasPendingInteraction || hasLiveWork(thread)) {
       throw new Error("This thread has live work or a pending question. Wait before settling it.");
     }
@@ -1156,6 +1235,9 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   async function readContext(threadId: string) {
+    if (captains.isCaptain(threadId)) return { status: "captain", instruction: "This thread is a Captain and owns no Setup Step. Read your Crew, plan and rules with treelanes_captain and the action read." };
+    const captain = captains.context(null, threadId);
+    if (captain && !await worktreeForThread(threadId).catch(() => null)) return { status: "unassigned", captain };
     const { environmentId } = await worktreeForThread(threadId);
     if (readWorktreeState.get(environmentId)) return currentContext(threadId, !setupAutomation.isPlanner(threadId));
     const saved = taskFor(environmentId);
@@ -1163,11 +1245,18 @@ export default async function plugin(bb: BbPluginApi) {
       ownerThreadId: null, taskRevision: saved.revision, task: saved.task,
       automaticSetup: null, blockedAttempt: null, activeStep: null, nextStep: null,
       setupComplete: false, completedStepIds: [], execution: null, requiredChecks: [],
-      nextStage: null, paused: paused(environmentId), workspaceDigest: null,
+      nextStage: null, paused: paused(environmentId), workspaceDigest: null, ...crewContext(environmentId, threadId),
       instruction: "No Worktree Stage is assigned. This read did not create a card or start a worker. For a new task, submit treelanes_deliver once to register this thread as orchestrator and wait in Design. Complete Design or wait for the user to start automation. For research or an explicit workflow opt-out, continue the requested work directly without board setup. Never submit completion evidence for an unassigned stage." };
   }
 
+  /** Only a card or thread in a Crew gets this part. */
+  function crewContext(environmentId: string, threadId: string) {
+    const captain = captains.context(environmentId, threadId);
+    return captain ? { captain } : {};
+  }
+
   async function currentContext(threadId: string, snapshot = true) {
+    captains.refuse(threadId);
     const { environmentId } = await worktreeForThread(threadId);
     const state = readWorktreeState.get(environmentId) as WorktreeStateRow | undefined;
     if (!state) throw new Error("Assign a Worktree Stage before recording context.");
@@ -1202,7 +1291,7 @@ export default async function plugin(bb: BbPluginApi) {
       nextStage: saved.task?.setup ? nextStep?.stage ?? null : nextDeliveryStage(state.stage, saved.task),
       paused: paused(environmentId),
       ...(saved.task?.mode === "swarm" ? { swarmWorkers: Object.values(swarmList(taskMap.read(), "worker")) } : {}),
-      ...(snapshot ? await teamContext(environmentId, threadId) : {}),
+      ...(snapshot ? { ...await teamContext(environmentId, threadId), ...crewContext(environmentId, threadId) } : {}),
       ...(workspaceDigest ? { workspaceDigest } : {}) };
   }
 
@@ -1342,6 +1431,7 @@ export default async function plugin(bb: BbPluginApi) {
   const automaticDeliverySchema = z.object({ stage: z.enum(["design", "tdd", "quality", "simplify", "pr"]).default("design"),
     task: taskContextSchema.omit({ setup: true, deliveryStages: true }), }).strict();
   async function deliverAutomatically(threadId: string, input: z.infer<typeof automaticDeliverySchema>) {
+    captains.refuse(threadId);
     const worktree = await worktreeForThread(threadId);
     await finishMergedCard(worktree.environmentId);
     if ((readWorktreeState.get(worktree.environmentId) as WorktreeStateRow | undefined)?.stage === "done") return startNextTask(threadId, worktree.environmentId, input);
@@ -1355,7 +1445,7 @@ export default async function plugin(bb: BbPluginApi) {
     const config = await settings.get();
     const assigned = readWorktreeState.get(worktree.environmentId) as WorktreeStateRow | undefined;
     const initialStage = config.startInDesign && (!assigned || assigned.stage === "design") ? "design" : input.stage;
-    const mode = deliveryMode(initialStage, input.task, config.mode, taskFor(worktree.environmentId).task?.mode);
+    const mode = deliveryMode(initialStage, input.task, await captains.mode(threadId) ?? config.mode, taskFor(worktree.environmentId).task?.mode);
     const moved = await moveThreadWorktree(threadId, initialStage, "Automatic delivery requested", "agent");
     if (moved.blockedReason) throw new Error(moved.blockedReason);
     // The run keeps the request as sent, so a retry after a change of the setting is still the same request.
@@ -1379,7 +1469,7 @@ export default async function plugin(bb: BbPluginApi) {
     const stage = config.startInDesign ? "design" : asked;
     const before = readWorktreeState.get(env) as WorktreeStateRow;
     const request = taskContextSchema.parse({ ...input, deliveryTarget: input.deliveryTarget ?? "pr", setup: undefined, deliveryStages: undefined });
-    const task: TaskContext = { ...request, mode: deliveryMode(stage, request, config.mode) };
+    const task: TaskContext = { ...request, mode: deliveryMode(stage, request, await captains.mode(threadId) ?? config.mode) };
     if (task.stepChoices && !Object.keys(task.stepChoices).length) delete task.stepChoices;
     requireTemplateStepChoices(task);
     if (task.stepChoices) await requireRunnableStepChoices(task, env);
@@ -1649,7 +1739,7 @@ export default async function plugin(bb: BbPluginApi) {
       if ((group?.digest ?? await captureWorkspace(bb.sdk, environmentId)) !== evidence.workspaceDigest) {
         recordProblem("Files changed after completion evidence was recorded. Rerun the required checks.");
         // A member can change files after an early receipt. Only the lead can then report again.
-        if (teams.threadIds(environmentId).length && stageContinuation.count(`stale:${environmentId}:${state.updated_at}:`) < MAX_WAKES && !(await teams.working(environmentId)).length) await stageContinuation.resume(threadId, environmentId, state.stage,
+        if (teams.threadIds(environmentId).length && staleWakesLeft(environmentId, state.updated_at) && !(await teams.working(environmentId)).length) await stageContinuation.resume(threadId, environmentId, state.stage,
           `stale:${environmentId}:${state.updated_at}:${row.task_revision}:${evidence.workspaceDigest}`, () => {
             const latest = readWorktreeState.get(environmentId) as WorktreeStateRow | undefined;
             return latest?.updated_at === state.updated_at && latest.owner_thread_id === threadId && !paused(environmentId) && !blockedAttempt(environmentId);
@@ -1812,7 +1902,7 @@ export default async function plugin(bb: BbPluginApi) {
         if (current.updated_at !== state.updated_at) continue;
         const saved = taskFor(card.environmentId);
         if (config.autoAdvanceImplementation && state.owner_thread_id && ["tdd", "quality", "simplify"].includes(state.stage) &&
-            (prDelivery(saved.task) || teams.threadIds(card.environmentId).length) && stageContinuation.count(`${card.environmentId}:${state.updated_at}:`) < MAX_WAKES && !readResult.get(card.environmentId, state.updated_at)) {
+            wakesLeft(card.environmentId, state.updated_at) && !readResult.get(card.environmentId, state.updated_at)) {
           await stageContinuation.resume(state.owner_thread_id, card.environmentId, state.stage,
             `${card.environmentId}:${state.updated_at}:${saved.revision}${teams.threadIds(card.environmentId).length ? `:${teams.lastMessage(card.environmentId)}` : ""}`, () => {
               const latest = readWorktreeState.get(card.environmentId) as WorktreeStateRow | undefined;
@@ -1856,6 +1946,7 @@ export default async function plugin(bb: BbPluginApi) {
         bb.log.error(`Recovery for ${card.environmentId} failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
+    if (!options.environmentIds) await captains.tickAll();
   }
 
   async function readTaskMap(): Promise<TaskMapResult> {
@@ -1873,14 +1964,14 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
 
-  async function health(projectId: string | null) {
-    const listed = await listThreads(projectId ?? undefined);
+  async function health(projectId: string | null, only?: ThreadRow[]) {
+    const listed = only ?? await listThreads(projectId ?? undefined);
     const board = await getBoard(projectId, listed);
     const config = await settings.get();
     const parallelHealth = async (card: (typeof board.cards)[number]) => paused(card.environmentId) || setupAutomation.pending(card.environmentId) ? []
       : (await parallel.health(card.environmentId, config.autoAdvanceImplementation)).map(row => ({ environmentId: card.environmentId, projectId: card.projectId, stage: card.stage,
         stageUpdatedAt: card.stageUpdatedAt, ...row, waitingForInput: card.hasPendingInteraction, hasLiveWork: card.status === "active" }));
-    return [...await taskMapHealth(), ...(await Promise.all(board.cards.map(async card => [...await ownerHealth(card), ...await parallelHealth(card)]))).flat()];
+    return [...only ? [] : await taskMapHealth(), ...(await Promise.all(board.cards.map(async card => [...await ownerHealth(card), ...await parallelHealth(card)]))).flat()];
 
     async function ownerHealth(card: (typeof board.cards)[number]) {
       const launch = readStageThreadLaunch.get(card.environmentId, card.stage, card.stageUpdatedAt) as StageThreadLaunchRow | undefined;
@@ -1988,7 +2079,7 @@ export default async function plugin(bb: BbPluginApi) {
     };
     const groups = new Map<string, ThreadRow[]>();
     for (const thread of threads) {
-      if (!isWorktreeThread(thread) || isSettled(thread)) continue;
+      if (!isWorktreeThread(thread) || isSettled(thread) || captains.isCaptain(thread.id)) continue;
       const rows = groups.get(thread.environmentId!) ?? [];
       rows.push(thread);
       groups.set(thread.environmentId!, rows);
@@ -2088,6 +2179,7 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   bb.rpc.register(rpcContract, {
+    ...captains.rpc,
     getTeam: ({ environmentId, ...options }) => teams.view(environmentId, options),
     sendTeamMessage: async ({ environmentId, ...message }) => ({ id: (await teams.send(environmentId, USER, message)).id }),
     addTeamMembers: async ({ environmentId, members }) => { await teams.addMembers(environmentId, members, USER); return { ok: true as const }; },
@@ -2247,6 +2339,8 @@ export default async function plugin(bb: BbPluginApi) {
   const cardChoice = { environmentId: z.string().trim().max(128).optional().describe("The team's worktree ID. Only for a thread in more than one team.") };
   const messageToolSchema = messageSchema.extend(cardChoice);
   async function messageTool(threadId: string, { environmentId, ...message }: z.infer<typeof messageToolSchema>) {
+    const toCaptain = await captains.fromCrew(threadId, message);
+    if (toCaptain) return toCaptain;
     const self = await teams.memberCaller(threadId, environmentId);
     return teams.send(self.environmentId, self.name, message);
   }
@@ -2267,10 +2361,19 @@ export default async function plugin(bb: BbPluginApi) {
     async execute({ change, environmentId }, context) { return JSON.stringify(await teamTaskTool(context.threadId, change, environmentId)); },
   });
 
+  // One object at the root, because some harnesses take no list of choices there.
+  const captainToolSchema = z.object({ do: captainActionSchema }).strict();
+  bb.agents.registerTool({ name: "treelanes_captain", description: "Captains only: read your Crew, requests, plan, rules and talk; start, take, release, retry or write to Crew items; accept a design; ask the user; put a merge request in Needs you; save your plan and the rules. Only the user merges.",
+    parameters: captainToolSchema,
+    async execute(input, context) { return JSON.stringify(await captains.act(context.threadId, input.do)); },
+  });
+
   // The setup worker gets only the skills its instructions name; board threads get every skill in skills/.
   bb.agents.configure(context => setupAutomation.isPlanner(context.thread.id, context.thread.title) ? {
     tools: ["treelanes_reopen", "treelanes_apply_setup", "treelanes_catalog", "treelanes_get_context", "treelanes_playbooks"], skills: ["delivery", "ponytail"],
     instructions: "Use /delivery as the persistent task orchestrator. Follow the current assignment: submit setup or guide the existing child. The board owns dispatch and card moves; do not edit product code.",
+  } : captains.isCaptain(context.thread.id, context.thread.title) ? {
+    tools: ["treelanes_captain", "treelanes_catalog", "treelanes_playbooks"], skills: ["delivery", "grilling"], instructions: CAPTAIN_INSTRUCTIONS,
   } : ({
     tools: ["treelanes_reopen", "treelanes_move_card", "treelanes_get_context", "treelanes_set_task", "treelanes_complete_stage", "treelanes_start", "treelanes_catalog", "treelanes_playbooks", "treelanes_deliver", "treelanes_recover", "treelanes_team", "treelanes_message", "treelanes_team_task"],
     skills: [...PLUGIN_SKILLS],
@@ -2286,6 +2389,7 @@ export default async function plugin(bb: BbPluginApi) {
       { name: "team", summary: "Read the team of the current step, or add and remove members", usage: `bb treelanes team ['{"add":[{"name":"tester","responsibility":"..."}]}']` },
       { name: "message", summary: "Write to team members, a group, lead, user or all", usage: `bb treelanes message '{"to":["tester"],"text":"..."}'` },
       { name: "team-task", summary: "Create, claim, give, release, end or cancel a shared task", usage: `bb treelanes team-task '{"action":"create","title":"...","for":"tester","needs":[1]}'` },
+      { name: "captain", summary: "Create, change or end a Captain, or act as the Captain of this thread", usage: `bb treelanes captain '{"action":"create","name":"...","purpose":"..."}'` },
       { name: "start", summary: "Start the saved setup step once", usage: "bb treelanes start" },
       { name: "catalog", summary: "Read live setup choices", usage: "bb treelanes catalog [provider-id] [skill-query]" },
       { name: "playbooks", summary: "Read recent checked setups", usage: "bb treelanes playbooks [project-id]" },
@@ -2338,6 +2442,14 @@ export default async function plugin(bb: BbPluginApi) {
         const result = command === "team" ? await teamTool(threadId, teamToolSchema.parse(input))
           : command === "message" ? await messageTool(threadId, messageToolSchema.parse(input))
           : await teamTaskTool(threadId, teamTaskSchema.parse(change), cardChoice.environmentId.parse(environmentId));
+        return { exitCode: 0, stdout: `${JSON.stringify(result)}\n` };
+      }
+      if (command === "captain") {
+        const input = JSON.parse(args.join(" ") || '{"action":"read"}');
+        const control = captainControlSchema.options.some(option => option.shape.action.value === input.action);
+        if (!control && !context.threadId) return { exitCode: 2, stderr: "Run this command in the thread of a Captain.\n" };
+        const result = control ? await captains.control(captainControlSchema.parse(input), { threadId: context.threadId ?? null, projectId: context.projectId ?? null })
+          : await captains.act(context.threadId!, captainActionSchema.parse(input.do ?? input));
         return { exitCode: 0, stdout: `${JSON.stringify(result)}\n` };
       }
       if (command === "import") {
@@ -2441,7 +2553,11 @@ export default async function plugin(bb: BbPluginApi) {
     }
   };
   bb.events.on("thread.created", publishThreadChange);
-  bb.events.on("thread.active", async ({ thread }) => { publishThreadChange({ thread }); await tickTeams(thread); });
+  const tellCaptains = (...change: Parameters<typeof captains.onThread>) => captains.onThread(...change)
+    .catch(error => bb.log.error(`Crew thread ${change[0].id}: ${error instanceof Error ? error.message : String(error)}`));
+  bb.events.on("thread.active", async ({ thread }) => { publishThreadChange({ thread }); await tickTeams(thread); await tellCaptains(thread, "active"); });
+  bb.events.on("interaction.pending", ({ thread }) => tellCaptains(thread, "asks"));
+  bb.events.on("experimental_thread.events", ({ thread }) => captains.onProgress(thread));
   bb.events.on("thread.idle", async ({ thread, lastAssistantText }) => {
     publishThreadChange({ thread });
     // The last member that goes idle can complete the step or leave its lead alone, so look at the card again.
@@ -2452,6 +2568,10 @@ export default async function plugin(bb: BbPluginApi) {
     }
     if (thread.environmentId && !cards.includes(thread.environmentId) && (setupAutomation.enabled(thread.environmentId) || blockedAttempt(thread.environmentId)?.evidence.nextAction ||
         heldLaunch(thread.environmentId) || parallel.active(thread.environmentId))) await reconcileWorktrees({ environmentId: thread.environmentId });
+    await advanceReported(thread, lastAssistantText);
+    await tellCaptains(thread, "idle", lastAssistantText);
+  });
+  async function advanceReported(thread: { id: string }, lastAssistantText: string | null) {
     if (!lastAssistantText) return;
     const completion = reportedCompletionTransition(lastAssistantText);
     if (!completion) return;
@@ -2463,14 +2583,17 @@ export default async function plugin(bb: BbPluginApi) {
     } catch (error) {
       bb.log.error(`Completion handling failed for ${thread.id}: ${error instanceof Error ? error.message : String(error)}`);
     }
-  });
+  }
   bb.events.on("thread.failed", async ({ thread }) => {
     publishThreadChange({ thread });
     const cards = teams.cardsOf(thread);
     if (cards.length || (thread.environmentId && (setupAutomation.enabled(thread.environmentId) || parallel.active(thread.environmentId)))) await reconcileWorktrees();
+    await tellCaptains(thread, "failed");
   });
-  bb.events.on("thread.archived", publishThreadChange);
-  bb.events.on("thread.deleted", publishThreadChange);
+  for (const event of ["thread.archived", "thread.unarchived", "thread.deleted"] as const) bb.events.on(event, async ({ thread }) => {
+    if (event !== "thread.unarchived") publishThreadChange({ thread });
+    await tellCaptains(thread, "gone");
+  });
 
   bb.background.service("workflow-recovery", { async start(signal) {
     if (!signal.aborted) await reconcileWorktrees();

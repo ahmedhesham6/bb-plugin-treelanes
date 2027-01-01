@@ -34,6 +34,8 @@ import { SubagentsChip } from "./sidebar/SubagentsChip";
 import { StateIcon, stateClass, type WorkState } from "./status-mark";
 import { TaskMapSettings } from "./task-map-settings";
 import { TeamTab, ThreadTeamTab } from "./team-tab";
+import { registerCaptains } from "./captain-app";
+import { openCaptainDialog } from "./captain-dialog";
 
 type Card = BoardResult["cards"][number];
 type Stage = BoardResult["stages"][number];
@@ -1110,6 +1112,13 @@ function TreelanesBoard({ subPath }: { subPath: string }) {
                 <Icon name="RotateCcw" aria-hidden="true" />
               </Button>
               <Button
+                variant="outline"
+                className="h-10"
+                onClick={() => openCaptainDialog({ kind: "new", projectId })}
+              >
+                New Captain
+              </Button>
+              <Button
                 className="h-10"
                 onClick={() => navigate.toCompose({ focusPrompt: true })}
               >
@@ -1542,6 +1551,7 @@ export default definePluginApp((app) => {
     layout: "flush",
     component: ThreadTeamTab,
   });
+  registerCaptains(app);
   app.slots.settingsSection({
     id: "task-map",
     title: "Task map",

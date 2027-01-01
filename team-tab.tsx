@@ -26,9 +26,9 @@ type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
 type Scope = { teamId?: number; with?: string };
 type Section = "talk" | "members" | "tasks";
 
-const fieldClass = cn("w-full min-w-0 rounded-md border border-input bg-transparent px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50", COARSE_POINTER_TEXT_BASE_CLASS);
+export const fieldClass = cn("w-full min-w-0 rounded-md border border-input bg-transparent px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50", COARSE_POINTER_TEXT_BASE_CLASS);
 const rowClass = "flex min-h-11 w-full min-w-0 flex-1 items-start gap-2.5 px-3 py-2 text-left hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
-const hintClass = "p-6 text-center text-sm text-muted-foreground";
+export const hintClass = "p-6 text-center text-sm text-muted-foreground";
 
 /** Put a new read after the messages the reader already has. A different team replaces them. */
 function join(old: TeamView | null, next: TeamView): TeamView {
@@ -107,7 +107,7 @@ function useTeam(environmentId: string, scope: Scope) {
 }
 
 /** One user action at a time, with its error. It returns true when the action was accepted. */
-function useAction() {
+export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const running = useRef(false);
@@ -120,9 +120,9 @@ function useAction() {
   }
   return { busy, error, run };
 }
-const Failure = ({ error }: { error: string | null }) => error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null;
+export const Failure = ({ error }: { error: string | null }) => error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null;
 
-function ConfirmButton({ label, question, note, yes, busy, onConfirm }: { label: string; question: string; note?: string; yes: string; busy: boolean; onConfirm(): void }) {
+export function ConfirmButton({ label, question, note, yes, busy, onConfirm }: { label: string; question: string; note?: string; yes: string; busy: boolean; onConfirm(): void }) {
   const [asked, setAsked] = useState(false);
   if (!asked) return <Button variant="outline" size="sm" disabled={busy} onClick={() => setAsked(true)}>{label}</Button>;
   return <span className="inline-flex flex-wrap items-center gap-2 text-xs">{question}
@@ -138,7 +138,7 @@ function FoldButton({ open, onToggle, children }: { open: boolean; onToggle(): v
   </Button>;
 }
 
-function Labeled({ label, children }: { label: string; children: ReactNode }) {
+export function Labeled({ label, children }: { label: string; children: ReactNode }) {
   return <label className="block space-y-1"><span className="text-xs font-medium text-foreground">{label}</span>{children}</label>;
 }
 

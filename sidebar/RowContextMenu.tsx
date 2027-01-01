@@ -10,11 +10,16 @@ import {
 import { toast } from "sonner";
 import { Icon } from "../components/ui/icon";
 import { cn } from "../lib/utils";
+import { PLUGIN_ID } from "../plugin-id";
 import { toThreadActionTarget } from "./threadActionTarget";
 
 const ARCHIVE = "bb--core/archive";
 const DELETE = "bb--core/delete";
-const LIFECYCLE_KEYS = [ARCHIVE, DELETE];
+/** This plugin's own actions: bb shows them in its menus, and the row shows them too. */
+const CAPTAIN_KEYS = ["turn-into-captain", "pause-captain", "end-captain"].map(
+  (id) => `${PLUGIN_ID}/${id}`,
+);
+const ACTION_KEYS = [...CAPTAIN_KEYS, ARCHIVE, DELETE];
 
 interface Props {
   thread: PluginSidebarThread;
@@ -57,7 +62,7 @@ function useItems({
   // bb owns archive and delete. Its thread actions hold the confirmations,
   // so the plugin runs them and does not call the API for these two.
   const lifecycle = useThreadActions(toThreadActionTarget(thread), {
-    keys: LIFECYCLE_KEYS,
+    keys: ACTION_KEYS,
   });
   // bb leaves an action out while it cannot run it, so the item is left out
   // too. An item that does nothing is worse than no item.
@@ -116,6 +121,13 @@ function useItems({
           },
         ]
       : []),
+    ...lifecycle
+      .filter((entry) => CAPTAIN_KEYS.includes(entry.key))
+      .map((entry, index) => ({
+        label: entry.action.label,
+        separator: index === 0,
+        run: () => void entry.action.run(),
+      })),
     ...(onMove
       ? [
           { label: "Move up", run: () => onMove(-1), separator: true },
